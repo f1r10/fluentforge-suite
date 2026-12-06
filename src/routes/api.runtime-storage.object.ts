@@ -73,14 +73,16 @@ async function serve(request: Request, headOnly: boolean) {
     const end = range ? range.end : Math.max(0, size - 1);
     const length = size === 0 ? 0 : end - start + 1;
     const isImportSource=bucket==="sources"&&object.startsWith("subject-imports/");
+    const isScopedMedia=bucket==="sources"&&object.startsWith("subject-media/");
+    const scopedMime=isScopedMedia?(object.endsWith(".png")?"image/png":object.endsWith(".jpg")?"image/jpeg":object.endsWith(".webp")?"image/webp":object.endsWith(".pdf")?"application/pdf":"application/octet-stream"):null;
     const headers = new Headers({
       "accept-ranges": "bytes",
       "content-length": String(length),
-      "content-type": isImportSource?"application/octet-stream":
+      "content-type": isImportSource?"application/octet-stream":scopedMime??(
         typeof info.metadata["contentType"] === "string"
           ? info.metadata["contentType"]
-          : "application/octet-stream",
-      "content-disposition": isImportSource?"attachment":"inline",
+          : "application/octet-stream"),
+      "content-disposition": isImportSource||(isScopedMedia&&scopedMime==="application/pdf")?"attachment":"inline",
       "x-content-type-options": "nosniff",
       "cache-control": isPublic
         ? "public, max-age=3600"

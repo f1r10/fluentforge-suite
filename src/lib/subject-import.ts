@@ -19,6 +19,7 @@ export const importDraftSchema=z.object({
   explanation:z.string().max(5000),
   examOnly:z.boolean(),
   checked:z.boolean(),
+  mediaId:z.string().uuid().optional(),
 });
 export type ImportDraft=z.infer<typeof importDraftSchema>;
 export type ImportCandidate={draft:ImportDraft;page:number|null;sheet:string|null;confidence:number|null;warnings:string[];crop:{x:number;y:number;width:number;height:number}|null};
@@ -53,7 +54,7 @@ export function draftToQuestion(d:ImportDraft,workspace:Pick<Workspace,"id"|"sub
   const parts=d.key.trim().split(/[\s,;→]+/).filter(Boolean);
   const indexes=parts.map(p=>/^[A-Fa-f]$/.test(p)?p.toUpperCase().charCodeAt(0)-65:/^[1-6]$/.test(p)?Number(p)-1:-1);
   const answer=d.kind==="source_written"?d.key:d.kind==="single"?(indexes.length===1?indexes[0]:-1):indexes;
-  return subjectQuestionSchema.parse({workspaceId:workspace.id,strand:d.strand,topic:d.topic,kind:d.kind,prompt:d.prompt,options:d.kind==="source_written"?[]:d.options,answer,sourceText:d.sourceText,sourceReference:d.sourceReference,explanation:d.explanation,examOnly:d.examOnly});
+  return subjectQuestionSchema.parse({workspaceId:workspace.id,strand:d.strand,topic:d.topic,kind:d.kind,prompt:d.prompt,options:d.kind==="source_written"?[]:d.options,answer,sourceText:d.sourceText,sourceReference:d.sourceReference,explanation:d.explanation,examOnly:d.examOnly,mediaId:d.mediaId});
 }
 export function readyImportRows(drafts:ImportDraft[],candidates:ImportCandidate[],workspace:Pick<Workspace,"id"|"subject">){
   const selected=drafts.filter(d=>d.selected);

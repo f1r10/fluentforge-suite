@@ -112,11 +112,28 @@ export const previewSubjectImportCrop=createServerFn({method:"POST"}).middleware
  const r=await db.from("subject_import_jobs").select("storage_path,original_filename,candidates").eq("workspace_id",data.workspaceId).eq("id",data.jobId).eq("status","review").single();
  if(r.error||!r.data||!String(r.data.original_filename).toLowerCase().endsWith(".pdf"))throw new Error("PDF preview unavailable.");
  const item=(r.data.candidates as ImportCandidate[]).find(c=>c.draft.index===data.index);
- if(!item?.page||!item.crop)throw new Error("No source crop for this candidate.");
+ if(!item?.page)throw new Error("No source page for this candidate.");
  const signed=await db.storage.from(bucket).createSignedUrl(r.data.storage_path,120);
  if(signed.error||!signed.data)throw new Error("Document unavailable.");
  const {getProcessingService}=await import("./processing.service");
- const bytes=await getProcessingService().renderDocumentCrop({sourceUrl:signed.data.signedUrl,filename:r.data.original_filename,page:item.page,crop:item.crop});
+ const bytes=await getProcessingService().renderDocumentCrop({sourceUrl:signed.data.signedUrl,filename:r.data.original_filename,page:item.page,crop:item.crop??{x:0,y:0,width:1,height:1}});
  if(bytes.length>8*1024*1024)throw new Error("Preview exceeds size limit.");
  return {base64:Buffer.from(bytes).toString("base64")};
+});
+
+export const saveSubjectImportCropMedia=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+.inputValidator(d=>jobInput.extend({index:z.number().int().min(0).max(MAX_SUBJECT_IMPORT_ROWS-1),crop:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().positive().max(1),height:z.number().positive().max(1)}).refine(c=>c.x+c.width<=1.00001&&c.y+c.height<=1.00001).optional()}).parse(d))
+.handler(async({context,data})=>{
+ const {scopedWorkspace}=await import("./subjects.server");const {db}=await scopedWorkspace(context,data.workspaceId,true);
+ const r=await db.from("subject_import_jobs").select("storage_path,original_filename,candidates").eq("workspace_id",data.workspaceId).eq("id",data.jobId).eq("status","review").single();
+ if(r.error||!r.data||!String(r.data.original_filename).toLowerCase().endsWith(".pdf"))throw new Error("PDF source unavailable.");
+ const item=(r.data.candidates as ImportCandidate[]).find(c=>c.draft.index===data.index);
+ if(!item?.page)throw new Error("Source page unavailable.");
+ const signed=await db.storage.from(bucket).createSignedUrl(r.data.storage_path,120);
+ if(signed.error||!signed.data)throw new Error("Source unavailable.");
+ const {getProcessingService}=await import("./processing.service");
+ const bytes=await getProcessingService().renderDocumentCrop({sourceUrl:signed.data.signedUrl,filename:r.data.original_filename,page:item.page,crop:data.crop??item.crop??{x:0,y:0,width:1,height:1}});
+ const {createScopedMediaFromBytes}=await import("./subject-media.server");
+ const label=r.data.original_filename+" · p. "+item.page+" · #"+(data.index+1);
+ return createScopedMediaFromBytes(db,data.workspaceId,{title:label,filename:"source-crop.png",mime:"image/png",bytes,sourceReference:label});
 });

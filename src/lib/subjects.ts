@@ -21,6 +21,7 @@ export const subjectQuestionSchema = z.object({
   answer: answerSchema,
   explanation: z.string().trim().max(5000).default(""),
   examOnly: z.boolean().default(false),
+  mediaId: z.string().uuid().optional(),
 }).superRefine((q, ctx) => {
   const validOptions = q.options.length >= 2 && new Set(q.options.map((x) => x.toLowerCase())).size === q.options.length;
   const valid = q.kind === "single"
@@ -45,6 +46,9 @@ export type SubjectQuestion = {
   options: string[];
   active: boolean;
   exam_only?: boolean;
+  media_id?: string | null;
+  image_url?: string | null;
+  image_name?: string;
 };
 export type TeacherQuestion = SubjectQuestion & { answer_key: Answer; explanation: string };
 export type Workspace = { id: string; title: string; subject: SubjectType; curriculum_year: number; teacher_id: string };

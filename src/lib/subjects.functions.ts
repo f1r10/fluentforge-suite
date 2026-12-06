@@ -7,7 +7,7 @@ import { subjectType, answerSchema, subjectQuestionSchema, gradeSubjectAnswer, t
 const id = z.string().uuid();
 const workspaceInput = z.object({ workspaceId: id });
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,40}$/);
-const publicQuestionFields = "id,workspace_id,strand,topic,kind,prompt,source_text,source_reference,options,active,exam_only";
+const publicQuestionFields = "id,workspace_id,strand,topic,kind,prompt,source_text,source_reference,options,active,exam_only,media_id";
 
 export const getSubjectHome = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   const { subjectHome } = await import("./subjects.server");
@@ -122,7 +122,7 @@ export const publishSubjectQuestion = createServerFn({ method: "POST" }).middlew
     const { scopedWorkspace } = await import("./subjects.server");
     const { db,workspace } = await scopedWorkspace(context, data.workspaceId, true);
     if ((workspace.subject === "english") !== (data.strand === "english")) throw new Error("Wrong subject");
-    const result = await db.from("subject_questions").insert({ workspace_id: data.workspaceId, strand: data.strand, topic: data.topic, kind: data.kind, prompt: data.prompt, source_text: data.sourceText, source_reference: data.sourceReference, options: data.options, answer_key: data.answer, explanation: data.explanation, exam_only: data.examOnly });
+    const result = await db.from("subject_questions").insert({ workspace_id: data.workspaceId, strand: data.strand, topic: data.topic, kind: data.kind, prompt: data.prompt, source_text: data.sourceText, source_reference: data.sourceReference, options: data.options, answer_key: data.answer, explanation: data.explanation, exam_only: data.examOnly, media_id:data.mediaId??null });
     if (result.error) throw new Error(result.error.message);
     return { ok: true };
   });
@@ -269,5 +269,6 @@ export const listSubjectQuestions=createServerFn({method:"GET"}).middleware([req
    if(safe)q=q.or("prompt.ilike.*"+safe+"*,topic.ilike.*"+safe+"*");
  }
  const r=await q;if(r.error)throw new Error(r.error.message);
- return {rows:(r.data??[]) as unknown as (SubjectQuestion|TeacherQuestion)[],total:r.count??0,pageSize:size};
+ const {hydrateSubjectQuestionMedia}=await import("./subject-media.server");
+ return {rows:await hydrateSubjectQuestionMedia(db,workspace.id,(r.data??[]) as unknown as (SubjectQuestion|TeacherQuestion)[]),total:r.count??0,pageSize:size};
 });

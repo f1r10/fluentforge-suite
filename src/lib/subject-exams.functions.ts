@@ -12,7 +12,7 @@ function attemptRow(data: unknown): SubjectExamAttempt {
   if (!row || typeof row !== "object" || !("id" in row)) throw new Error("Attempt unavailable");
   return row as SubjectExamAttempt;
 }
-const publicQuestions = "id,workspace_id,strand,topic,kind,prompt,source_text,source_reference,options,active,exam_only";
+const publicQuestions = "id,workspace_id,strand,topic,kind,prompt,source_text,source_reference,options,active,exam_only,media_id";
 
 export const listSubjectExams = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth])
   .inputValidator((d) => workspace.parse(d))
@@ -84,7 +84,8 @@ export const getSubjectExamSession = createServerFn({ method:"POST" }).middlewar
     const byId=new Map((q.data ?? []).map(row=>[row.id,row as SubjectQuestion]));
     const questions=exam.question_ids.map(questionId=>byId.get(questionId));
     if(questions.some(row=>!row)) throw new Error("Exam question unavailable");
-    return {attempt,exam,questions:questions as SubjectQuestion[],serverTime:new Date().toISOString()};
+    const {hydrateSubjectQuestionMedia}=await import("./subject-media.server");
+    return {attempt,exam,questions:await hydrateSubjectQuestionMedia(db,data.workspaceId,questions as SubjectQuestion[]),serverTime:new Date().toISOString()};
   });
 
 export const saveSubjectExamAnswer = createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
