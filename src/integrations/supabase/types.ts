@@ -2399,6 +2399,7 @@ export type Database = {
       }
       students: {
         Row: {
+          subject_only: boolean
           auth_user_id: string | null
           created_at: string
           deleted_at: string | null
@@ -2412,6 +2413,7 @@ export type Database = {
           username: string
         }
         Insert: {
+          subject_only?: boolean
           auth_user_id?: string | null
           created_at?: string
           deleted_at?: string | null
@@ -2425,6 +2427,7 @@ export type Database = {
           username: string
         }
         Update: {
+          subject_only?: boolean
           auth_user_id?: string | null
           created_at?: string
           deleted_at?: string | null

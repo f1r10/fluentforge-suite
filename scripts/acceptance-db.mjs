@@ -108,6 +108,7 @@ async function verifySchemaSecurity() {
     "subject_exam_finalize_overdue",
     "complete_subject_lesson",
     "subject_topic_progress",
+    "create_subject_student",
   ];
   const functionRows = await sql`
     select
@@ -1031,8 +1032,66 @@ END $learning_test$;`);
   } finally { await sql.unsafe("rollback"); }
 }
 
+async function verifySubjectStudentAccounts() {
+  await sql.unsafe("begin");
+  try {
+    await sql.unsafe(`DO $account_test$
+DECLARE
+  t1 uuid;
+  t2 uuid;
+  teacher_auth uuid:=gen_random_uuid();
+  other_teacher_auth uuid:=gen_random_uuid();
+  student_auth uuid:=gen_random_uuid();
+  student_session uuid:=gen_random_uuid();
+  legacy_auth uuid:=gen_random_uuid();
+  legacy_session uuid:=gen_random_uuid();
+  w1 uuid;
+  w2 uuid;
+  s uuid;
+  legacy uuid;
+  blocked boolean;
+  suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(teacher_auth,'account-t1-'||suffix,'A') RETURNING id INTO t1;
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(other_teacher_auth,'account-t2-'||suffix,'B') RETURNING id INTO t2;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES('history','A',t1,2027) RETURNING id INTO w1;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES('history','B',t2,2027) RETURNING id INTO w2;
+  blocked:=false;
+  BEGIN PERFORM public.create_subject_student(w2,teacher_auth,student_auth,'Subject','Only','account-s-'||suffix,repeat('a',64),'AAAA');
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Teacher provisioned cross-workspace account'; END IF;
+  s:=public.create_subject_student(w1,teacher_auth,student_auth,'Subject','Only','account-s-'||suffix,repeat('a',64),'AAAA');
+  IF NOT EXISTS(SELECT 1 FROM public.students WHERE id=s AND subject_only) OR
+     NOT EXISTS(SELECT 1 FROM public.subject_enrollments WHERE workspace_id=w1 AND student_id=s AND active) OR
+     NOT EXISTS(SELECT 1 FROM public.student_access_keys WHERE student_id=s AND key_hash=repeat('a',64)) OR
+     EXISTS(SELECT 1 FROM public.user_roles WHERE user_id=student_auth) THEN
+    RAISE EXCEPTION 'Subject account was not scoped atomically';
+  END IF;
+  INSERT INTO public.student_sessions(student_id,auth_session_id) VALUES(s,student_session);
+  PERFORM set_config('request.jwt.claim.sub',student_auth::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',student_auth,'session_id',student_session,'role','authenticated')::text,true);
+  IF public.current_subject_student_id() IS DISTINCT FROM s OR public.current_student_id() IS NOT NULL THEN
+    RAISE EXCEPTION 'Subject-only identity exposed legacy privileges';
+  END IF;
+  UPDATE public.student_sessions SET revoked_at=now() WHERE auth_session_id=student_session;
+  IF public.current_subject_student_id() IS NOT NULL THEN RAISE EXCEPTION 'Revoked subject session still valid'; END IF;
+  INSERT INTO public.students(auth_user_id,first_name,last_name,username,status) VALUES(legacy_auth,'Legacy','Student','account-legacy-'||suffix,'active') RETURNING id INTO legacy;
+  INSERT INTO public.student_sessions(student_id,auth_session_id) VALUES(legacy,legacy_session);
+  PERFORM set_config('request.jwt.claim.sub',legacy_auth::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',legacy_auth,'session_id',legacy_session,'role','authenticated')::text,true);
+  IF public.current_student_id() IS DISTINCT FROM legacy OR public.current_subject_student_id() IS DISTINCT FROM legacy THEN
+    RAISE EXCEPTION 'Existing student lost legacy access';
+  END IF;
+  PERFORM set_config('request.jwt.claim.sub','',true);
+  PERFORM set_config('request.jwt.claims','{}',true);
+END $account_test$;`);
+    pass("Subject-only student creation, session revocation and legacy isolation");
+  } finally { await sql.unsafe("rollback"); }
+}
+
 try {
   await verifySchemaSecurity();
+  await verifySubjectStudentAccounts();
   await verifySubjectLearning();
   await verifySubjectExams();
   await verifySubjectIsolation();
