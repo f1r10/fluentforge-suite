@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { getSubjectHome, createSubjectTeacher, setSubjectTeacherEnabled, createSubjectWorkspace, enrollSubjectStudent, getSubjectWorkspace, publishSubjectQuestion, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer } from "@/lib/subjects.functions";
 import { endMySession } from "@/lib/student.functions";
 import { SubjectExams } from "@/components/app/SubjectExams";
+import { SubjectLearning } from "@/components/app/SubjectLearning";
 import { HISTORY_PROGRAM, SUBJECTS, type Answer, type SubjectQuestion, type TeacherQuestion, type Workspace, type SubjectTeacher, type SubjectAttempt, type SubjectEnrollment } from "@/lib/subjects";
 
 export const Route = createFileRoute("/subjects")({
@@ -49,7 +50,7 @@ function SubjectPortal() {
   const home = useQuery({ queryKey: ["subjects", userId, "home"], queryFn: () => getSubjectHome(), retry: false });
   const workspace = home.data?.workspaces.find((w) => w.id === selected) ?? home.data?.workspaces[0];
   const detail = useQuery({ queryKey: ["subjects", userId, workspace?.id], queryFn: () => getSubjectWorkspace({ data: { workspaceId: workspace!.id } }), enabled: !!workspace, retry: false });
-  const mutation = useMutation({ mutationFn: (action: () => Promise<unknown>) => action(), onSuccess: async () => { await qc.invalidateQueries({ queryKey: ["subjects", userId] }); } });
+  const mutation = useMutation({ mutationFn: (action: () => Promise<unknown>) => action(), onSuccess: async () => { await Promise.all([qc.invalidateQueries({ queryKey: ["subjects", userId] }),qc.invalidateQueries({queryKey:["subject-learning",userId]})]); } });
   const run: Run = async (action) => {
     try { await mutation.mutateAsync(action); return true; } catch { return false; }
   };
@@ -84,6 +85,7 @@ function SubjectPortal() {
       {detail.isFetching && workspace && <p role="status" className="text-sm text-muted-foreground">{t("loading")}</p>}
       {detail.error && <p role="alert" className="text-destructive">{detail.error.message}</p>}
       {workspace && detail.data && (detail.data.role === "student" ? <StudentWorkspace key={"student-"+workspace.id} workspace={workspace} questions={detail.data.questions} attempts={detail.data.attempts} run={run} busy={mutation.isPending} /> : <TeacherWorkspace key={"teacher-"+workspace.id} workspace={workspace} questions={detail.data.questions as TeacherQuestion[]} attempts={detail.data.attempts} roster={detail.data.roster} owner={detail.data.role === "owner"} run={run} busy={mutation.isPending} />)}
+      {workspace && detail.data && <SubjectLearning key={"learning-"+workspace.id} workspaceId={workspace.id} userId={userId} teacher={detail.data.role!=="student"} />}
       {workspace && detail.data && <SubjectExams key={"exams-"+workspace.id} workspaceId={workspace.id} userId={userId} teacher={detail.data.role!=="student"} questions={detail.data.questions} roster={detail.data.roster} />}
     </main>
   </div>;

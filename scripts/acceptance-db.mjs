@@ -65,6 +65,8 @@ async function verifySchemaSecurity() {
     "subject_attempts",
     "subject_exams",
     "subject_exam_attempts",
+    "subject_lessons",
+    "subject_lesson_completion",
   ];
   const rlsRows = await sql`
     select c.relname as table_name, c.relrowsecurity as enabled
@@ -104,6 +106,8 @@ async function verifySchemaSecurity() {
     "subject_exam_finish",
     "subject_exam_review",
     "subject_exam_finalize_overdue",
+    "complete_subject_lesson",
+    "subject_topic_progress",
   ];
   const functionRows = await sql`
     select
@@ -819,7 +823,7 @@ END $test$;`);
 }
 
 async function verifySubjectIsolation() {
-  const subjectTables = ["subject_teachers", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts"];
+  const subjectTables = ["subject_teachers", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
   const privileges = await sql`
     select table_name,
       has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,
