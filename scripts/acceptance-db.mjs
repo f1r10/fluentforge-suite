@@ -1269,8 +1269,41 @@ END $org_test$;`);
   pass("Scoped taxonomy normalization, group membership and catalog assignment/content isolation");
  }finally{await sql.unsafe("rollback");}
 }
+async function verifyScopedCommunication(){
+ await sql.unsafe("begin");
+ try{await sql.unsafe(`DO $comm$
+DECLARE
+ a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); ta uuid; tb uuid; wa uuid; wb uuid; sa uuid; sb uuid; auth_sa uuid:=gen_random_uuid(); auth_sb uuid:=gen_random_uuid();
+ th uuid; n uuid; g uuid; blocked boolean; suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(a,'comm-a-'||suffix,'A') RETURNING id INTO ta;
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(b,'comm-b-'||suffix,'B') RETURNING id INTO tb;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(ta,'history','A',2027) RETURNING id INTO wa;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(tb,'history','B',2027) RETURNING id INTO wb;
+ sa:=public.create_subject_student(wa,a,auth_sa,'A','Student','comm-sa-'||suffix,repeat('a',64),'AAAA');
+ sb:=public.create_subject_student(wb,b,auth_sb,'B','Student','comm-sb-'||suffix,repeat('b',64),'BBBB');
+ th:=public.subject_send_message(wa,auth_sa,sa,null,'History question','Private question');
+ PERFORM public.subject_send_message(wa,a,null,th,'','Teacher answer');
+ blocked:=false;
+ BEGIN PERFORM public.subject_send_message(wa,b,null,th,'','Foreign answer'); EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign teacher accessed correspondence'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_send_message(wa,auth_sb,sb,th,'','Foreign student'); EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign student accessed correspondence'; END IF;
+ INSERT INTO public.subject_groups(workspace_id,name) VALUES(wa,'Group') RETURNING id INTO g;
+ INSERT INTO public.subject_notifications(workspace_id,group_id,title,body) VALUES(wa,g,'Private notice','Test') RETURNING id INTO n;
+ IF public.subject_notification_visible(wa,n,sa) THEN RAISE EXCEPTION 'Unassigned notice visible'; END IF;
+ INSERT INTO public.subject_group_members(workspace_id,group_id,student_id) VALUES(wa,g,sa);
+ IF NOT public.subject_notification_visible(wa,n,sa) OR public.subject_notification_visible(wa,n,sb) THEN RAISE EXCEPTION 'Notification visibility mismatch'; END IF;
+ IF public.subject_notification_page(wa,sa,0,30)->>'unread'<>'1' THEN RAISE EXCEPTION 'Unread notification missing'; END IF;
+ INSERT INTO public.subject_notification_reads(workspace_id,notification_id,student_id) VALUES(wa,n,sa);
+ IF public.subject_notification_page(wa,sa,0,30)->>'unread'<>'0' THEN RAISE EXCEPTION 'Read marker failed'; END IF;
+ IF NOT EXISTS(select 1 from public.subject_audit where workspace_id=wa and entity_type='subject_threads') THEN RAISE EXCEPTION 'Audit missing'; END IF;
+END $comm$;`);pass("Private correspondence, group notification visibility and audit triggers");}finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifyScopedCommunication();
   await verifyScopedOrganization();
   await verifyScopedImportsAndMedia();
   await verifyPlatformSubjects();
