@@ -1,0 +1,56 @@
+create or replace function public.subject_backup_restore(p_workspace uuid,p_actor uuid,p_snapshot jsonb) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare tbl text; r jsonb; rows jsonb; w public.subject_workspaces; count_rows integer; inserted integer:=0;
+ original_workspace uuid; new_topics uuid[]:='{}'; new_media uuid[]:='{}'; new_questions uuid[]:='{}'; new_lessons uuid[]:='{}'; new_exams uuid[]:='{}';
+ existing_workspace uuid; current_id uuid; changed integer; total integer:=0;
+begin
+ select * into w from public.subject_workspaces where id=p_workspace for update;
+ if not found or not public.subject_communication_actor(p_workspace,p_actor,null) then raise exception 'Forbidden';end if;
+ original_workspace:=(p_snapshot->>'workspace_id')::uuid;
+ if original_workspace is distinct from p_workspace or p_snapshot->>'subject' is distinct from w.subject or jsonb_typeof(p_snapshot->'tables')<>'object' then raise exception 'Backup belongs to a different workspace';end if;
+ foreach tbl in array array['subject_topics','subject_media','subject_questions','subject_lessons','subject_exams','subject_groups','subject_catalogs','subject_catalog_items'] loop
+ rows:=p_snapshot->'tables'->tbl;
+ if rows is null or jsonb_typeof(rows)<>'array' then raise exception 'Invalid backup table';end if;
+ total:=total+jsonb_array_length(rows);if total>10000 then raise exception 'Backup too large';end if;
+ if exists(select 1 from jsonb_array_elements(rows) x where (x->>'workspace_id')::uuid is distinct from p_workspace or x->>'id' is null) then raise exception 'Foreign backup row';end if;
+ end loop;
+ -- Topic hierarchy is inserted root-first, even when timestamps are equal.
+ rows:=p_snapshot->'tables'->'subject_topics';
+ count_rows:=0;
+ for r in with recursive nodes as(select value as node_data from jsonb_array_elements(rows)), tree as(
+ select node_data,0 depth from nodes where node_data->>'parent_id' is null
+ union all select n.node_data,t.depth+1 from nodes n join tree t on n.node_data->>'parent_id'=t.node_data->>'id' where t.depth<100
+ ) select node_data from tree order by depth,node_data->>'id'
+ loop
+ count_rows:=count_rows+1;current_id:=(r->>'id')::uuid;
+ select workspace_id into existing_workspace from public.subject_topics where id=current_id;
+ if found then if existing_workspace<>p_workspace then raise exception 'Foreign topic identifier';end if;continue;end if;
+ insert into public.subject_topics select (jsonb_populate_record(null::public.subject_topics,r||jsonb_build_object('archived_at',null))).*;
+ new_topics:=array_append(new_topics,current_id);inserted:=inserted+1;
+ end loop;
+ if count_rows<>jsonb_array_length(rows) then raise exception 'Invalid topic hierarchy';end if;
+ foreach tbl in array array['subject_media','subject_questions','subject_lessons','subject_exams','subject_groups','subject_catalogs','subject_catalog_items'] loop
+ for r in select value from jsonb_array_elements(p_snapshot->'tables'->tbl) loop
+ current_id:=(r->>'id')::uuid;existing_workspace:=null;
+ execute format('select workspace_id from public.%I where id=$1',tbl) into existing_workspace using current_id;
+ if existing_workspace is not null then if existing_workspace<>p_workspace then raise exception 'Foreign content identifier';end if;continue;end if;
+ if tbl='subject_media' then
+ if r->>'status'<>'ready' then raise exception 'Invalid media state';end if;
+ r:=r||jsonb_build_object('archived_at',null);new_media:=array_append(new_media,current_id);
+ elsif tbl='subject_questions' then r:=r||jsonb_build_object('active',true);new_questions:=array_append(new_questions,current_id);
+ elsif tbl='subject_lessons' then r:=r||jsonb_build_object('active',true);new_lessons:=array_append(new_lessons,current_id);
+ elsif tbl='subject_exams' then r:=r||jsonb_build_object('active',true);new_exams:=array_append(new_exams,current_id);
+ end if;
+ execute format('insert into public.%I select (jsonb_populate_record(null::public.%I,$1)).*',tbl,tbl) using r;
+ get diagnostics changed=row_count;inserted:=inserted+changed;
+ end loop;
+ end loop;
+ -- Only newly inserted rows may be archived. Existing rows are never overwritten.
+ update public.subject_exams t set active=false from jsonb_array_elements(p_snapshot->'tables'->'subject_exams') as entry(value) where t.id=any(new_exams) and t.id=(entry.value->>'id')::uuid and (entry.value->>'active')::boolean=false;
+ update public.subject_questions t set active=false from jsonb_array_elements(p_snapshot->'tables'->'subject_questions') as entry(value) where t.id=any(new_questions) and t.id=(entry.value->>'id')::uuid and (entry.value->>'active')::boolean=false;
+ update public.subject_lessons t set active=false from jsonb_array_elements(p_snapshot->'tables'->'subject_lessons') as entry(value) where t.id=any(new_lessons) and t.id=(entry.value->>'id')::uuid and (entry.value->>'active')::boolean=false;
+ update public.subject_media t set archived_at=(entry.value->>'archived_at')::timestamptz from jsonb_array_elements(p_snapshot->'tables'->'subject_media') as entry(value) where t.id=any(new_media) and t.id=(entry.value->>'id')::uuid and entry.value->>'archived_at' is not null;
+ update public.subject_topics t set archived_at=(entry.value->>'archived_at')::timestamptz from jsonb_array_elements(p_snapshot->'tables'->'subject_topics') as entry(value) where t.id=any(new_topics) and t.id=(entry.value->>'id')::uuid and entry.value->>'archived_at' is not null;
+ return jsonb_build_object('inserted',inserted,'existing',total-inserted);
+end;
+$$;
