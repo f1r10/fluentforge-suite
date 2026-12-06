@@ -38,3 +38,10 @@ describe("subject workspace authorization", () => {
     expect(canAccessSubjectWorkspace({ role: "student", studentId: "student-a" }, workspace, false, false)).toBe(false);
   });
 });
+
+it("scores coded multiple selections independent of order and rejects duplicates", () => {
+  const q: TeacherQuestion = { ...question, kind: "multi_select", answer_key: [0, 2] };
+  expect(gradeSubjectAnswer(q, [2, 0])).toBe(1);
+  expect(gradeSubjectAnswer(q, [0, 1])).toBe(0);
+  expect(() => gradeSubjectAnswer(q, [0, 0])).toThrow();
+});

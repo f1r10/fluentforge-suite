@@ -123,20 +123,20 @@ function OwnerTools({ teachers, run, busy }: { teachers: SubjectTeacher[]; run: 
 
 function QuestionForm({ workspace, run, busy }: { workspace: Workspace; run: Run; busy: boolean }) {
   const { t } = useI18n();
-  const [kind, setKind] = useState<"single" | "chronology" | "source_written">("single");
+  const [kind, setKind] = useState<"single" | "chronology" | "multi_select" | "source_written">("single");
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const target = e.currentTarget; const f = new FormData(target);
     const raw = text(f, "key");
     const options = kind === "source_written" ? [] : text(f, "options").split("\n").map((s) => s.trim()).filter(Boolean);
     const answer = kind === "source_written" ? raw : kind === "single" ? (/^\d+$/.test(raw.trim()) ? Number(raw.trim()) - 1 : -1) : parseOrder(raw);
-    if (await run(() => publishSubjectQuestion({ data: { workspaceId: workspace.id, strand: text(f, "strand") === "world_history" ? "world_history" : "az_history", topic: text(f, "topic"), kind, prompt: text(f, "prompt"), sourceText: text(f, "source"), sourceReference: text(f, "reference"), options, answer, explanation: text(f, "explanation") } }))) target.reset();
+    if (await run(() => publishSubjectQuestion({ data: { workspaceId: workspace.id, strand: text(f, "strand") === "world_history" ? "world_history" : "az_history", topic: text(f, "topic"), kind, prompt: text(f, "prompt"), sourceText: text(f, "source"), sourceReference: text(f, "reference"), options, answer, explanation: text(f, "explanation"), examOnly: f.get("examOnly") === "on" } }))) target.reset();
   }
   return <form className="grid gap-3" onSubmit={submit}>
     <p className="text-sm text-muted-foreground">{t("subject_publish_note")}</p>
     <div className="grid gap-3 md:grid-cols-3">
       <Field label={t("subject_history")}><select name="strand" className={fieldClass}><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></select></Field>
       <Field label={t("subject_topic")}><Input name="topic" required maxLength={150} /></Field>
-      <Field label={t("subject_question")}><select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className={fieldClass}>{["single","chronology","source_written"].map((k) => <option key={k} value={k}>{t("subject_" + k)}</option>)}</select></Field>
+      <Field label={t("subject_question")}><select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className={fieldClass}>{["single","chronology","multi_select","source_written"].map((k) => <option key={k} value={k}>{t("subject_" + k)}</option>)}</select></Field>
     </div>
     <Field label={t("subject_question")}><Textarea name="prompt" required maxLength={5000} /></Field>
     <Field label={t("subject_source")}><Textarea name="source" required={kind === "source_written"} maxLength={10000} /></Field>
@@ -144,6 +144,7 @@ function QuestionForm({ workspace, run, busy }: { workspace: Workspace; run: Run
     {kind !== "source_written" && <Field label={t("subject_options")}><Textarea name="options" required rows={5} /></Field>}
     <Field label={t("subject_key")}><Textarea name="key" required maxLength={5000} /></Field>
     <Field label={t("subject_explanation")}><Textarea name="explanation" maxLength={5000} /></Field>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="examOnly" />{t("subject_exam_only")}</label>
     <Button disabled={busy}>{t("subject_add_question")}</Button>
   </form>;
 }
@@ -164,7 +165,7 @@ function TeacherWorkspace({ workspace, questions, attempts, roster, owner, run, 
     <Panel title={t("subject_add_question")}><QuestionForm workspace={workspace} run={run} busy={busy} /></Panel>
     <Panel title={t("subject_question_bank")}>
       {questions.length === 0 && <p>{t("subject_no_questions")}</p>}
-      {questions.map((q) => <article key={q.id} className="space-y-2 border-t pt-3"><p className="text-xs text-muted-foreground">{t("subject_" + q.strand)} · {q.topic} · {t("subject_" + q.kind)}</p><p className="whitespace-pre-wrap font-medium">{q.prompt}</p>{q.source_text && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{q.source_text}</p>}{q.options.map((o, i) => <p key={i} className="text-sm">{i + 1}. {o}</p>)}<p className="text-sm">{t("subject_key")}: {displayAnswer(q.answer_key)}</p><p className="text-sm">{q.explanation}</p>{q.active ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => archiveSubjectQuestion({ data: { workspaceId: workspace.id, questionId: q.id } }))}>{t("subject_archive")}</Button> : <p className="text-sm text-muted-foreground">{t("subject_archived")}</p>}</article>)}
+      {questions.map((q) => <article key={q.id} className="space-y-2 border-t pt-3"><p className="text-xs text-muted-foreground">{t("subject_" + q.strand)} · {q.topic} · {t("subject_" + q.kind)} {q.exam_only && " · " + t("subject_exam_only")}</p><p className="whitespace-pre-wrap font-medium">{q.prompt}</p>{q.source_text && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{q.source_text}</p>}{q.options.map((o, i) => <p key={i} className="text-sm">{i + 1}. {o}</p>)}<p className="text-sm">{t("subject_key")}: {displayAnswer(q.answer_key)}</p><p className="text-sm">{q.explanation}</p>{q.active ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => archiveSubjectQuestion({ data: { workspaceId: workspace.id, questionId: q.id } }))}>{t("subject_archive")}</Button> : <p className="text-sm text-muted-foreground">{t("subject_archived")}</p>}</article>)}
     </Panel>
     <Panel title={t("subject_recent")}>{attempts.length === 0 && <p>{t("subject_no_attempts")}</p>}{attempts.map((a) => <AttemptReview key={a.id} workspace={workspace} attempt={a} question={questions.find((q) => q.id === a.question_id)} name={roster.find((r) => r.student_id === a.student_id)?.students?.username} run={run} busy={busy} />)}</Panel>
   </div>;
@@ -210,14 +211,14 @@ function StudentQuestion({ workspace, question, run, busy }: { workspace: Worksp
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const f = new FormData(e.currentTarget);
     const raw = text(f, "answer");
-    const answer = question.kind === "single" ? Number(raw) : question.kind === "chronology" ? parseOrder(raw) : raw;
+    const answer = question.kind === "single" ? Number(raw) : question.kind === "chronology" ? parseOrder(raw) : question.kind === "multi_select" ? f.getAll("answer").map(Number) : raw;
     await run(async () => { const response = await submitSubjectAnswer({ data: { workspaceId: workspace.id, questionId: question.id, answer } }); setResult(response); return response; });
   }
   return <form onSubmit={submit} className="space-y-4 rounded-lg border bg-background p-4">
     <p className="text-xs text-muted-foreground">{question.topic} · {t("subject_" + question.kind)}</p>
     {question.source_text && <blockquote className="whitespace-pre-wrap rounded-md border-l-4 border-primary bg-muted p-4 text-sm">{question.source_text}{question.source_reference && <footer className="mt-2 text-xs text-muted-foreground">{question.source_reference}</footer>}</blockquote>}
     <p className="whitespace-pre-wrap font-semibold">{question.prompt}</p>
-    {question.kind === "single" ? <fieldset className="space-y-2">{question.options.map((option, i) => <label key={i} className="flex cursor-pointer items-center gap-3 rounded-md border p-3"><input type="radio" name="answer" value={i} required />{option}</label>)}</fieldset> : question.kind === "chronology" ? <><ol className="list-decimal space-y-1 pl-6">{question.options.map((option, i) => <li key={i}>{option}</li>)}</ol><Field label={t("subject_order_hint")}><Input name="answer" required placeholder="3 1 2" /></Field></> : <Field label={t("subject_answer")}><Textarea name="answer" rows={6} required maxLength={5000} /></Field>}
+    {question.kind === "single" ? <fieldset className="space-y-2">{question.options.map((option, i) => <label key={i} className="flex cursor-pointer items-center gap-3 rounded-md border p-3"><input type="radio" name="answer" value={i} required />{option}</label>)}</fieldset> : question.kind === "multi_select" ? <fieldset className="space-y-2">{question.options.map((option, i) => <label key={i} className="flex cursor-pointer items-center gap-3 rounded-md border p-3"><input type="checkbox" name="answer" value={i} />{option}</label>)}</fieldset> : question.kind === "chronology" ? <><ol className="list-decimal space-y-1 pl-6">{question.options.map((option, i) => <li key={i}>{option}</li>)}</ol><Field label={t("subject_order_hint")}><Input name="answer" required placeholder="3 1 2" /></Field></> : <Field label={t("subject_answer")}><Textarea name="answer" rows={6} required maxLength={5000} /></Field>}
     <Button disabled={busy}>{t("subject_submit")}</Button>
     {result && <div role="status" className="rounded-md border bg-muted p-3 text-sm"><strong>{result.score === null ? t("subject_pending") : result.score === 1 ? t("subject_correct") : t("subject_wrong")}</strong>{result.feedback && <p className="mt-2 whitespace-pre-wrap">{result.feedback}</p>}</div>}
   </form>;

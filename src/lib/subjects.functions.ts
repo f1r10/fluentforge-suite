@@ -7,7 +7,7 @@ import { answerSchema, subjectQuestionSchema, gradeSubjectAnswer, type TeacherQu
 const id = z.string().uuid();
 const workspaceInput = z.object({ workspaceId: id });
 const username = z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{3,40}$/);
-const publicQuestionFields = "id,workspace_id,strand,topic,kind,prompt,source_text,source_reference,options,active";
+const publicQuestionFields = "id,workspace_id,strand,topic,kind,prompt,source_text,source_reference,options,active,exam_only";
 
 export const getSubjectHome = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   const { subjectHome } = await import("./subjects.server");
@@ -95,7 +95,7 @@ export const getSubjectWorkspace = createServerFn({ method: "GET" }).middleware(
     let questionsQuery = db.from("subject_questions").select(actor.role === "student" ? publicQuestionFields : "*").eq("workspace_id", data.workspaceId).order("created_at", { ascending: false }).limit(200);
     let attemptsQuery = db.from("subject_attempts").select("id,question_id,student_id,submitted_answer,score,feedback,created_at").eq("workspace_id", data.workspaceId).order("created_at", { ascending: false }).limit(200);
     if (actor.role === "student") {
-      questionsQuery = questionsQuery.eq("active", true);
+      questionsQuery = questionsQuery.eq("active", true).eq("exam_only", false);
       attemptsQuery = attemptsQuery.eq("student_id", actor.studentId);
     }
     const [questions, attempts] = await Promise.all([questionsQuery, attemptsQuery]);
@@ -110,7 +110,7 @@ export const publishSubjectQuestion = createServerFn({ method: "POST" }).middlew
   .handler(async ({ context, data }) => {
     const { scopedWorkspace } = await import("./subjects.server");
     const { db } = await scopedWorkspace(context, data.workspaceId, true);
-    const result = await db.from("subject_questions").insert({ workspace_id: data.workspaceId, strand: data.strand, topic: data.topic, kind: data.kind, prompt: data.prompt, source_text: data.sourceText, source_reference: data.sourceReference, options: data.options, answer_key: data.answer, explanation: data.explanation });
+    const result = await db.from("subject_questions").insert({ workspace_id: data.workspaceId, strand: data.strand, topic: data.topic, kind: data.kind, prompt: data.prompt, source_text: data.sourceText, source_reference: data.sourceReference, options: data.options, answer_key: data.answer, explanation: data.explanation, exam_only: data.examOnly });
     if (result.error) throw new Error(result.error.message);
     return { ok: true };
   });
@@ -131,7 +131,7 @@ export const submitSubjectAnswer = createServerFn({ method: "POST" }).middleware
     const { scopedWorkspace } = await import("./subjects.server");
     const { db, actor } = await scopedWorkspace(context, data.workspaceId);
     if (actor.role !== "student") throw new Error("Forbidden");
-    const question = await db.from("subject_questions").select("*").eq("id", data.questionId).eq("workspace_id", data.workspaceId).eq("active", true).maybeSingle();
+    const question = await db.from("subject_questions").select("*").eq("id", data.questionId).eq("workspace_id", data.workspaceId).eq("active", true).eq("exam_only", false).maybeSingle();
     if (question.error || !question.data) throw new Error("Question unavailable.");
     const q = question.data as TeacherQuestion;
     const score = gradeSubjectAnswer(q, data.answer);

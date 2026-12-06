@@ -169,7 +169,8 @@ jobs:
 
 
   plain-postgres-runtime:
-    runs-on: ubuntu-latest
+    # Playwright 1.55 is tested on Ubuntu 24.04, not the moving ubuntu-latest image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
