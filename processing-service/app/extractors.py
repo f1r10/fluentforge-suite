@@ -2646,6 +2646,7 @@ def _questions_from_text(
             }
             confidence = 0.75 if answer else 0.55
 
+        payload["source_question_number"] = int(number)
         out.append(
             {
                 "item_type": "question",
