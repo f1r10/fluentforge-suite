@@ -60,6 +60,7 @@ async function verifySchemaSecurity() {
     "backup_event_restore_batches",
     "subject_teachers",
     "subject_teacher_sessions",
+    "subject_import_jobs",
     "subject_workspaces",
     "subject_enrollments",
     "subject_questions",
@@ -114,6 +115,7 @@ async function verifySchemaSecurity() {
     "establish_subject_session",
     "register_subject_teacher_session",
     "begin_subject_teacher_reset",
+    "commit_subject_import",
   ];
   const functionRows = await sql`
     select
@@ -829,7 +831,7 @@ END $test$;`);
 }
 
 async function verifySubjectIsolation() {
-  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
+  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
   const privileges = await sql`
     select table_name,
       has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,

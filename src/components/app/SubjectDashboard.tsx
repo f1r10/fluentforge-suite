@@ -1,14 +1,16 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { BookOpen, GraduationCap, History, LogOut, Users, LayoutDashboard, FileQuestion, LibraryBig, ClipboardList, Map, Inbox, Headphones, BookType, ScrollText } from "lucide-react";
+import { BookOpen, GraduationCap, History, LogOut, Users, LayoutDashboard, FileQuestion, LibraryBig, ClipboardList, Map, Inbox, Headphones, BookType, ScrollText, FileUp, Search } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useI18n } from "@/lib/i18n";
 import { LanguageSelect } from "@/components/app/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { getSubjectHome, getSubjectWorkspace, publishSubjectQuestion, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, rotateSubjectStudentKey, endSubjectSession } from "@/lib/subjects.functions";
+import { getSubjectHome, getSubjectWorkspace, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, rotateSubjectStudentKey, endSubjectSession } from "@/lib/subjects.functions";
+import { SubjectQuestionEditor } from "@/components/app/SubjectQuestionEditor";
+import { SubjectImports } from "@/components/app/SubjectImports";
 import { SubjectExams } from "@/components/app/SubjectExams";
 import { HistoryAtlas } from "@/components/app/HistoryAtlas";
 import { SubjectLearning } from "@/components/app/SubjectLearning";
@@ -30,7 +32,7 @@ function displayAnswer(answer: Answer) {
   return typeof answer === "number" ? String(answer + 1) : Array.isArray(answer) ? answer.map((n) => n + 1).join(" → ") : answer;
 }
 
-type Page="overview"|"students"|"questions"|"situations"|"library"|"exams"|"review"|"atlas"|"reading"|"listening"|"vocabulary";
+type Page="sources"|"overview"|"students"|"questions"|"situations"|"library"|"exams"|"review"|"atlas"|"reading"|"listening"|"vocabulary";
 export function SubjectDashboard({userId,subject}:{userId:string;subject:SubjectType}){
   const {t}=useI18n();const qc=useQueryClient();const navigate=useNavigate();const [selected,setSelected]=useState("");const [page,setPage]=useState<Page>("overview");
   const home=useQuery({queryKey:["subjects",userId,"home"],queryFn:()=>getSubjectHome(),retry:false});
@@ -41,7 +43,7 @@ export function SubjectDashboard({userId,subject}:{userId:string;subject:Subject
   const run:Run=async fn=>{try{await mutation.mutateAsync(fn);return true;}catch{return false;}};
   async function signOut(){if(home.data?.role==="student"||home.data?.role==="teacher")await endSubjectSession().catch(()=>{});await qc.cancelQueries();qc.clear();await supabase.auth.signOut();navigate({to:"/",replace:true});}
   const teacher=home.data?.role==="teacher";
-  const nav:{id:Page;label:string;icon:typeof BookOpen}[]=[{id:"overview",label:"dashboard",icon:LayoutDashboard},...(teacher?[{id:"students" as const,label:"students",icon:Users}]:[]),{id:"questions",label:"subject_question_bank",icon:FileQuestion},...(subject==="history"?[{id:"situations" as const,label:"history_situations",icon:ScrollText}]:[]),{id:"library",label:"library",icon:LibraryBig},...(subject==="history"?[{id:"atlas" as const,label:"history_atlas",icon:Map}]:[{id:"vocabulary" as const,label:"vocabulary",icon:BookType},{id:"reading" as const,label:"readings",icon:BookOpen},{id:"listening" as const,label:"listenings",icon:Headphones}]),{id:"exams",label:"exams",icon:ClipboardList},{id:"review",label:"subject_recent",icon:Inbox}];
+  const nav:{id:Page;label:string;icon:typeof BookOpen}[]=[{id:"overview",label:"dashboard",icon:LayoutDashboard},...(teacher?[{id:"students" as const,label:"students",icon:Users}]:[]),{id:"questions",label:"subject_question_bank",icon:FileQuestion},...(subject==="history"?[{id:"situations" as const,label:"history_situations",icon:ScrollText}]:[]),{id:"library",label:"library",icon:LibraryBig},...(teacher?[{id:"sources" as const,label:"subject_import_title",icon:FileUp}]:[]),...(subject==="history"?[{id:"atlas" as const,label:"history_atlas",icon:Map}]:[{id:"vocabulary" as const,label:"vocabulary",icon:BookType},{id:"reading" as const,label:"readings",icon:BookOpen},{id:"listening" as const,label:"listenings",icon:Headphones}]),{id:"exams",label:"exams",icon:ClipboardList},{id:"review",label:"subject_recent",icon:Inbox}];
   const data=detail.data;
   return <div className="flex min-h-screen flex-col bg-background md:flex-row">
   <aside className="border-b bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col md:border-b-0 md:border-r"><div className="p-4"><h1 className="flex items-center gap-2 text-lg font-bold">{subject==="history"?<History className="h-6 w-6 text-primary"/>:<GraduationCap className="h-6 w-6 text-primary"/>}{t("subject_"+subject)}</h1><p className="mt-1 text-xs text-muted-foreground">{teacher?t("subject_teacher_login"):t("student_sign_in")}</p></div><nav className="flex gap-1 overflow-x-auto p-2 md:flex-1 md:flex-col md:overflow-y-auto">{nav.map(n=><button type="button" key={n.id} data-testid={"subject-nav-"+n.id} onClick={()=>setPage(n.id)} aria-current={page===n.id?"page":undefined} className={"flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-left text-sm "+(page===n.id?"bg-sidebar-accent font-semibold text-primary":"hover:bg-sidebar-accent")}><n.icon className="h-4 w-4"/>{t(n.label)}</button>)}</nav><div className="flex flex-wrap gap-2 border-t p-3 md:block md:space-y-2"><LanguageSelect/><Button variant="outline" size="sm" onClick={signOut}><LogOut className="mr-1 h-4 w-4"/>{t("sign_out")}</Button></div></aside>
@@ -54,42 +56,19 @@ export function SubjectDashboard({userId,subject}:{userId:string;subject:Subject
     {["students","questions","situations","review"].includes(page)&&(teacher?<TeacherWorkspace key={"teacher-"+workspace.id+"-"+page} workspace={workspace} questions={data.questions as TeacherQuestion[]} attempts={data.attempts} roster={data.roster} run={run} busy={mutation.isPending} page={page}/>:<StudentWorkspace key={"student-"+workspace.id+"-"+page} workspace={workspace} questions={data.questions} attempts={data.attempts} run={run} busy={mutation.isPending} page={page}/>)}
     {(["library","reading","listening","vocabulary"].includes(page))&&<SubjectLearning key={workspace.id+"-"+page} workspaceId={workspace.id} userId={userId} teacher={teacher} subject={subject} materialKind={page==="reading"||page==="listening"||page==="vocabulary"?page:"library"}/>}
     {page==="exams"&&<SubjectExams key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={teacher} subject={subject} questions={data.questions} roster={data.roster}/>}
+    {page==="sources"&&teacher&&<SubjectImports key={workspace.id} workspace={workspace} userId={userId}/>}
     {page==="atlas"&&subject==="history"&&<HistoryAtlas/>}
   </>}
   </main></div>;
 }
-function QuestionForm({ workspace, run, busy, situation }: { workspace: Workspace; run: Run; busy: boolean; situation:boolean }) {
-  const { t } = useI18n();
-  const [kind, setKind] = useState<"single" | "chronology" | "multi_select" | "source_written">(situation?"source_written":"single");
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault(); const target = e.currentTarget; const f = new FormData(target);
-    const raw = text(f, "key");
-    const options = kind === "source_written" ? [] : text(f, "options").split("\n").map((s) => s.trim()).filter(Boolean);
-    const answer = kind === "source_written" ? raw : kind === "single" ? (/^\d+$/.test(raw.trim()) ? Number(raw.trim()) - 1 : -1) : parseOrder(raw);
-    if (await run(() => publishSubjectQuestion({ data: { workspaceId: workspace.id, strand: workspace.subject==="english"?"english":text(f, "strand") === "world_history" ? "world_history" : "az_history", topic: text(f, "topic"), kind, prompt: text(f, "prompt"), sourceText: text(f, "source"), sourceReference: text(f, "reference"), options, answer, explanation: text(f, "explanation"), examOnly: f.get("examOnly") === "on" } }))) target.reset();
-  }
-  return <form data-testid="subject-question-form" className="grid gap-3" onSubmit={submit}>
-    <p className="text-sm text-muted-foreground">{t("subject_publish_note")}</p>
-    <div className="grid gap-3 md:grid-cols-3">
-      <Field label={t("subject_"+workspace.subject)}><select name="strand" className={fieldClass}>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select></Field>
-      <Field label={t("subject_topic")}><Input name="topic" required maxLength={150} /></Field>
-      <Field label={t("subject_question")}><select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className={fieldClass}>{(situation?["source_written"]:["single","chronology","multi_select",...(workspace.subject==="english"?["source_written"]:[])]).map((k) => <option key={k} value={k}>{t("subject_" + k)}</option>)}</select></Field>
-    </div>
-    <Field label={t("subject_question")}><Textarea name="prompt" required maxLength={5000} /></Field>
-    <Field label={t("subject_source")}><Textarea name="source" required={kind === "source_written"} maxLength={10000} /></Field>
-    <Field label={t("subject_reference")}><Input name="reference" maxLength={1000} /></Field>
-    {kind !== "source_written" && <Field label={t("subject_options")}><Textarea name="options" required rows={5} /></Field>}
-    <Field label={t("subject_key")}><Textarea name="key" required maxLength={5000} /></Field>
-    <Field label={t("subject_explanation")}><Textarea name="explanation" maxLength={5000} /></Field>
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="examOnly" />{t("subject_exam_only")}</label>
-    <Button disabled={busy}>{t("subject_add_question")}</Button>
-  </form>;
-}
-
 function TeacherWorkspace({ workspace, questions, attempts, roster, run, busy,page }: { workspace: Workspace; questions: TeacherQuestion[]; attempts: SubjectAttempt[]; roster: SubjectEnrollment[]; run: Run; busy: boolean;page:Page }) {
   const { t } = useI18n();
   const [newKey,setNewKey]=useState("");
   const [confirmRotate,setConfirmRotate]=useState("");
+  const [bankSearch,setBankSearch]=useState("");
+  const [bankStrand,setBankStrand]=useState("");
+  const [bankStatus,setBankStatus]=useState("active");
+  const bank=questions.filter(q=>(workspace.subject==="english"||((q.kind==="source_written")===(page==="situations")))&&(!bankStrand||q.strand===bankStrand)&&(bankStatus==="all"||(bankStatus==="active")===q.active)&&(!bankSearch||(q.topic+" "+q.prompt).toLocaleLowerCase().includes(bankSearch.toLocaleLowerCase())));
   async function addStudent(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const target=e.currentTarget; const f=new FormData(target);
     setNewKey("");
@@ -101,10 +80,11 @@ function TeacherWorkspace({ workspace, questions, attempts, roster, run, busy,pa
       {newKey && <div role="status" className="space-y-2 rounded-lg border p-3"><p className="text-sm font-medium">{t("subject_student_key_once")}</p><code className="block break-all select-all">{newKey}</code><Button size="sm" variant="outline" onClick={()=>setNewKey("")}>{t("subject_exam_close")}</Button></div>}
       {roster.map((r) => <div key={r.student_id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{r.students?.first_name} {r.students?.last_name} @{r.students?.username} · {t(r.active ? "subject_enabled" : "subject_disabled")}</span>{<div className="flex flex-wrap gap-2">{r.active&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>{if(confirmRotate!==r.student_id){setConfirmRotate(r.student_id);return;}setConfirmRotate("");setNewKey("");void run(async()=>{const result=await rotateSubjectStudentKey({data:{workspaceId:workspace.id,studentId:r.student_id}});setNewKey(result.key);});}}>{t(confirmRotate===r.student_id?"subject_key_confirm":"subject_key_rotate")}</Button>}<Button variant="outline" size="sm" disabled={busy} onClick={()=>void run(()=>setSubjectEnrollmentActive({data:{workspaceId:workspace.id,studentId:r.student_id,active:!r.active}}))}>{t(r.active?"subject_remove":"subject_enrollment_restore")}</Button></div>}</div>)}
     </Panel>}
-    {(page==="questions"||page==="situations")&&<><Panel title={t("subject_add_question")}><QuestionForm workspace={workspace} run={run} busy={busy} situation={page==="situations"} /></Panel>
+    {(page==="questions"||page==="situations")&&<><Panel title={t("subject_add_question")}><SubjectQuestionEditor workspace={workspace} run={run} busy={busy} situation={page==="situations"} /></Panel>
     <Panel title={t(page==="situations"?"history_situations":"subject_question_bank")}>
-      {questions.length === 0 && <p>{t("subject_no_questions")}</p>}
-      {questions.filter(q=>workspace.subject==="english"||((q.kind==="source_written") === (page==="situations"))).map((q) => <article key={q.id} className="space-y-2 border-t pt-3"><p className="text-xs text-muted-foreground">{t("subject_" + q.strand)} · {q.topic} · {t("subject_" + q.kind)} {q.exam_only && " · " + t("subject_exam_only")}</p><p className="whitespace-pre-wrap font-medium">{q.prompt}</p>{q.source_text && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{q.source_text}</p>}{q.options.map((o, i) => <p key={i} className="text-sm">{i + 1}. {o}</p>)}<p className="text-sm">{t("subject_key")}: {displayAnswer(q.answer_key)}</p><p className="text-sm">{q.explanation}</p>{q.active ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => archiveSubjectQuestion({ data: { workspaceId: workspace.id, questionId: q.id } }))}>{t("subject_archive")}</Button> : <p className="text-sm text-muted-foreground">{t("subject_archived")}</p>}</article>)}
+      <div className="grid gap-2 md:grid-cols-3"><label className="flex items-center gap-2"><Search className="h-4 w-4"/><Input value={bankSearch} placeholder={t("subject_filter")} onChange={e=>setBankSearch(e.target.value)}/></label><select className={fieldClass} value={bankStrand} onChange={e=>setBankStrand(e.target.value)}><option value="">{t("subject_all")}</option>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select><select className={fieldClass} value={bankStatus} onChange={e=>setBankStatus(e.target.value)}><option value="active">{t("subject_enabled")}</option><option value="archived">{t("subject_archived")}</option><option value="all">{t("subject_all")}</option></select></div><p className="text-xs text-muted-foreground">{bank.length} / {questions.length} · {t("subject_import_bank_limit")}</p>
+      {bank.length === 0 && <p>{t("subject_no_questions")}</p>}
+      {bank.map((q) => <article key={q.id} className="space-y-2 border-t pt-3"><p className="text-xs text-muted-foreground">{t("subject_" + q.strand)} · {q.topic} · {t("subject_" + q.kind)} {q.exam_only && " · " + t("subject_exam_only")}</p><p className="whitespace-pre-wrap font-medium">{q.prompt}</p>{q.source_text && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{q.source_text}</p>}{q.options.map((o, i) => <p key={i} className="text-sm">{i + 1}. {o}</p>)}<p className="text-sm">{t("subject_key")}: {displayAnswer(q.answer_key)}</p><p className="text-sm">{q.explanation}</p>{q.active ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => archiveSubjectQuestion({ data: { workspaceId: workspace.id, questionId: q.id } }))}>{t("subject_archive")}</Button> : <p className="text-sm text-muted-foreground">{t("subject_archived")}</p>}</article>)}
     </Panel></>}
     {page==="review"&&<Panel title={t("subject_recent")}>{attempts.length === 0 && <p>{t("subject_no_attempts")}</p>}{attempts.map((a) => <AttemptReview key={a.id} workspace={workspace} attempt={a} question={questions.find((q) => q.id === a.question_id)} name={roster.find((r) => r.student_id === a.student_id)?.students?.username} run={run} busy={busy} />)}</Panel>}
   </div>;

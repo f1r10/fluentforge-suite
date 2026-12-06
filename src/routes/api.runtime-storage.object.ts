@@ -72,14 +72,15 @@ async function serve(request: Request, headOnly: boolean) {
     const start = range ? range.start : 0;
     const end = range ? range.end : Math.max(0, size - 1);
     const length = size === 0 ? 0 : end - start + 1;
+    const isImportSource=bucket==="sources"&&object.startsWith("subject-imports/");
     const headers = new Headers({
       "accept-ranges": "bytes",
       "content-length": String(length),
-      "content-type":
+      "content-type": isImportSource?"application/octet-stream":
         typeof info.metadata["contentType"] === "string"
           ? info.metadata["contentType"]
           : "application/octet-stream",
-      "content-disposition": "inline",
+      "content-disposition": isImportSource?"attachment":"inline",
       "x-content-type-options": "nosniff",
       "cache-control": isPublic
         ? "public, max-age=3600"

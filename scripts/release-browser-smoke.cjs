@@ -283,7 +283,7 @@ async function gotoHydrated(page, path) {
       else await questionForm.locator("select").nth(1).selectOption("single");
       await questionForm.locator('[name="prompt"]').fill(prompt);
       if(written) await questionForm.locator('[name="source"]').fill("Original test source.");
-      else await questionForm.locator('[name="options"]').fill("1918\n1920");
+      else {await questionForm.locator('[name="option-0"]').fill("1918");await questionForm.locator('[name="option-1"]').fill("1920");}
       await questionForm.locator('[name="key"]').fill(written?"Reference rubric":"1");
       if(examOnly) await questionForm.locator('[name="examOnly"]').check();
       await questionForm.getByRole("button",{name:"Publish question",exact:true}).click();
@@ -293,6 +293,21 @@ async function gotoHydrated(page, path) {
       await historyPage.waitForFunction(()=>document.querySelector('[data-testid="subject-question-form"] [name="prompt"]')?.value==="");
     }
     await addHistoryQuestion("History practice fixture",false);
+    await historyPage.getByTestId("subject-nav-sources").click();
+    const imports=historyPage.getByTestId("subject-imports");
+    await imports.locator('[name="topic"]').fill("Imported chronology");
+    await imports.locator('[name="source"]').setInputFiles({name:"history-import.csv",mimeType:"text/csv",buffer:Buffer.from("question,A,B,C,D,correct\nImported historical fixture?,1918,1920,1922,1923,A\n")});
+    await imports.getByRole("button",{name:"Scan and extract questions",exact:true}).click();
+    const candidate=imports.getByTestId("subject-import-candidate");
+    await candidate.waitFor({timeout:120000});
+    await candidate.getByRole("checkbox",{name:/I checked the source/}).check();
+    await candidate.getByRole("checkbox",{name:"Include in import",exact:true}).check();
+    await imports.getByRole("button",{name:"Publish selected questions (1)",exact:true}).click();
+    await imports.getByRole("button",{name:"Confirm publication (1)",exact:true}).click();
+    await imports.getByText("Questions published: 1 · Duplicates skipped: 0",{exact:true}).waitFor({timeout:30000});
+    await historyPage.getByTestId("subject-nav-questions").click();
+    await historyPage.getByText("Imported historical fixture?",{exact:true}).waitFor({timeout:20000});
+    console.log("[ok] scoped processing-service CSV extraction, teacher review and publication");
     await historyPage.getByTestId("subject-nav-library").click();
     const learningSection=historyPage.getByTestId("subject-learning");
     await learningSection.locator("summary").click();
