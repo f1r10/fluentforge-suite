@@ -1,6 +1,6 @@
 import fitz
 
-from app.booklet import segment_native_booklet
+from app.booklet import booklet_items, segment_native_booklet
 
 
 def test_booklet_regions_keep_columns_and_skip_advertising():
@@ -41,3 +41,26 @@ def test_booklet_does_not_guess_missing_number_or_unannounced_count():
         page = doc.new_page()
         page.insert_text((40, 100), "1. First")
         assert segment_native_booklet(doc) == []
+
+
+def test_booklet_parser_preserves_nested_numbering_and_compact_choices():
+    segments = [{"number": 13, "page": 4, "text": "13. Select events:\n1.First event\n2.Second event\n3.Third event\nA)1, 3      B)3, 4       C)2, 3\nD)1,2       E)2,4", "visual_required": False, "crop": {"x": .1, "y": .2, "width": .4, "height": .3}}]
+    item = booklet_items(segments)[0]
+    payload = item["payload"]
+    assert payload["source_question_number"] == 13
+    assert "1.First event" in payload["prompt"]
+    assert [o["id"] for o in payload["payload"]["options"]] == list("abcde")
+    assert [o["text"] for o in payload["payload"]["options"]] == ["1, 3", "3, 4", "2, 3", "1,2", "2,4"]
+    assert payload["answer_key"]["correct"] == []
+    assert item["crop"] == segments[0]["crop"]
+
+
+def test_booklet_parser_flags_duplicate_labels_and_preserves_visual_tasks():
+    items = booklet_items([
+        {"number": 41, "page": 7, "text": "41. Select:\nA) First\nB) Second\nC) Third\nC) Fourth\nE) Fifth", "visual_required": False, "crop": None},
+        {"number": 44, "page": 7, "text": "44.", "visual_required": True, "crop": None},
+    ])
+    assert any("Non-sequential" in w for w in items[0]["payload"]["import_warnings"])
+    assert items[1]["payload"]["visual_required"]
+    assert len(items[1]["payload"]["payload"]["options"]) == 5
+    assert items[1]["payload"]["answer_key"]["correct"] == []
