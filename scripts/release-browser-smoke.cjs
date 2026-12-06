@@ -169,7 +169,7 @@ async function gotoHydrated(page, path) {
     console.log("[ok] teacher first-run setup");
 
     await page.getByRole("button", { name: "Continue" }).click();
-    await expectPath(page, "**/teacher/settings", "teacher setup session");
+    await expectPath(page, "**/admin", "platform administrator setup session");
 
     await gotoHydrated(page, "/teacher/students");
     await page
@@ -191,24 +191,39 @@ async function gotoHydrated(page, path) {
     );
     console.log("[ok] teacher created student and received one-time access key");
 
-    // Exercise the new subject portal before the long legacy regression flow.
-    await gotoHydrated(page, "/subjects");
-    const createTeacherForm=page.locator("form").filter({has:page.getByRole("button",{name:"Create teacher account",exact:true})});
-    await createTeacherForm.locator('[name="name"]').fill("History Release Teacher");
-    await createTeacherForm.locator('[name="username"]').fill("release.history");
-    const subjectPassword="History-" + require("node:crypto").randomBytes(12).toString("hex");
-    await createTeacherForm.locator('[name="password"]').fill(subjectPassword);
-    await createTeacherForm.getByRole("button",{name:"Create teacher account",exact:true}).click();
-    await page.getByText("History Release Teacher · @release.history · Enabled",{exact:true}).waitFor({timeout:20000});
-    const createWorkspaceForm=page.locator("form").filter({has:page.getByRole("button",{name:"Create subject workspace",exact:true})});
-    await createWorkspaceForm.locator('[name="title"]').fill("History Release Workspace");
-    await createWorkspaceForm.locator('[name="teacher"]').selectOption({label:"History Release Teacher (@release.history)"});
-    await createWorkspaceForm.getByRole("button",{name:"Create subject workspace",exact:true}).click();
-    await page.getByRole("button",{name:"History Release Workspace History · 2027"}).waitFor({timeout:20000});
-    const enrollment=page.locator("form").filter({has:page.getByRole("button",{name:"Enroll student by existing username",exact:true})});
-    await enrollment.locator('[name="username"]').fill(student.username);
-    await enrollment.getByRole("button",{name:"Enroll student by existing username",exact:true}).click();
-    await page.getByText("Release Student @release.student · Enabled",{exact:true}).waitFor({timeout:20000});
+    // Platform administration provisions a distinct teacher and workspace per subject.
+    await gotoHydrated(page,"/admin");
+    const createTeacherForm=page.getByTestId("platform-teacher-create");
+    const subjectPassword="History-"+require("node:crypto").randomBytes(12).toString("hex");
+    const englishPassword="English-"+require("node:crypto").randomBytes(12).toString("hex");
+    async function provisionTeacher(name,username,password,title){
+      await createTeacherForm.locator('[name="name"]').fill(name);
+      await createTeacherForm.locator('[name="username"]').fill(username);
+      await createTeacherForm.locator('[name="password"]').fill(password);
+      await createTeacherForm.locator('[name="title"]').fill(title);
+      await createTeacherForm.getByRole("button",{name:"Create teacher account",exact:true}).click();
+      await page.getByText(name+" · @"+username+" · Enabled",{exact:true}).waitFor({timeout:20000});
+    }
+    await provisionTeacher("History Release Teacher","release.history",subjectPassword,"History Release Workspace");
+    await page.getByRole("button",{name:/^English/}).click();
+    await provisionTeacher("English Release Teacher","release.english",englishPassword,"English Release Workspace");
+    const englishContext=await browser.newContext();
+    const englishPage=await englishContext.newPage();
+    activePage=englishPage;
+    await useEnglish(englishPage);
+    await gotoHydrated(englishPage,"/teacher-login");
+    await englishPage.locator("#u").fill("release.english");
+    await englishPage.locator("#p").fill(englishPassword);
+    await englishPage.locator('form button[type="submit"]').click();
+    await expectPath(englishPage,"**/english","isolated English teacher login");
+    await englishPage.getByTestId("subject-nav-vocabulary").waitFor({timeout:20000});
+    assert(await englishPage.getByTestId("subject-nav-atlas").count()===0,"History atlas in English workspace");
+    await gotoHydrated(englishPage,"/history");
+    await expectPath(englishPage,"**/english","English teacher cannot open history");
+    await gotoHydrated(englishPage,"/admin");
+    await expectPath(englishPage,"**/english","English teacher cannot open administration");
+    await englishContext.close();
+    activePage=page;
 
     const historyContext=await browser.newContext();
     const historyPage=await historyContext.newPage();
@@ -219,9 +234,12 @@ async function gotoHydrated(page, path) {
     await historyPage.locator("#u").fill("release.history");
     await historyPage.locator("#p").fill(subjectPassword);
     await historyPage.locator('form button[type="submit"]').click();
-    await expectPath(historyPage,"**/subjects","restricted history teacher login");
+    await expectPath(historyPage,"**/history","restricted history teacher login");
+    await historyPage.getByTestId("subject-nav-students").click();
+    assert(await historyPage.getByTestId("subject-nav-vocabulary").count()===0,"History teacher saw vocabulary");
+    assert(await historyPage.getByTestId("subject-nav-listening").count()===0,"History teacher saw listening");
+    assert(await historyPage.getByTestId("subject-nav-reading").count()===0,"History teacher saw reading");
     const questionForm=historyPage.getByTestId("subject-question-form");
-    await questionForm.waitFor({timeout:20000});
     assert(await historyPage.getByRole("button",{name:"Create teacher account",exact:true}).count()===0,"Restricted teacher saw owner management");
     await historyPage.locator("summary").filter({hasText:"Create subject-only student"}).click();
     const provision=historyPage.getByTestId("subject-student-create");
@@ -241,8 +259,13 @@ async function gotoHydrated(page, path) {
     await gotoHydrated(subjectOnlyPage,"/");
     await subjectOnlyPage.locator("#key").fill(subjectOnlyKey);
     await subjectOnlyPage.locator('form button[type="submit"]').click();
-    await expectPath(subjectOnlyPage,"**/subjects","subject-only student login");
-    await subjectOnlyPage.getByRole("button",{name:"History Release Workspace History · 2027"}).waitFor({timeout:20000});
+    await expectPath(subjectOnlyPage,"**/history","subject-only student login");
+    await subjectOnlyPage.getByRole("heading",{name:"History Release Workspace",exact:true}).waitFor({timeout:20000});
+    await gotoHydrated(subjectOnlyPage,"/english");
+    await expectPath(subjectOnlyPage,"**/history","History student cannot open English");
+    await subjectOnlyPage.getByTestId("subject-nav-atlas").click();
+    await subjectOnlyPage.getByTestId("history-atlas").waitFor({timeout:20000});
+    await subjectOnlyPage.getByText("Azərbaycan Xalq Cümhuriyyətinin elan edilməsi",{exact:true}).waitFor({timeout:20000});
     assert(await subjectOnlyPage.getByRole("link",{name:"Back to existing dashboard",exact:true}).count()===0,"Subject-only student was offered legacy dashboard");
     await gotoHydrated(subjectOnlyPage,"/student");
     await subjectOnlyPage.waitForURL(baseUrl+"/",{timeout:20000});
@@ -250,6 +273,8 @@ async function gotoHydrated(page, path) {
     activePage=historyPage;
     console.log("[ok] subject teacher provisions restricted student without legacy access");
     async function addHistoryQuestion(prompt,examOnly,written=false){
+      await historyPage.getByTestId(written?"subject-nav-situations":"subject-nav-questions").click();
+      await questionForm.waitFor({timeout:20000});
       await questionForm.locator('[name="topic"]').fill("Chronology");
       if(written) await questionForm.locator("select").nth(1).selectOption("source_written");
       else await questionForm.locator("select").nth(1).selectOption("single");
@@ -265,6 +290,7 @@ async function gotoHydrated(page, path) {
       await historyPage.waitForFunction(()=>document.querySelector('[data-testid="subject-question-form"] [name="prompt"]')?.value==="");
     }
     await addHistoryQuestion("History practice fixture",false);
+    await historyPage.getByTestId("subject-nav-library").click();
     const learningSection=historyPage.getByTestId("subject-learning");
     await learningSection.locator("summary").click();
     const lessonForm=learningSection.locator("form");
@@ -276,6 +302,7 @@ async function gotoHydrated(page, path) {
     await learningSection.getByRole("button",{name:/History release lesson/}).waitFor({timeout:20000});
     await addHistoryQuestion("Protected history test fixture",true);
     await addHistoryQuestion("Protected history written fixture",true,true);
+    await historyPage.getByTestId("subject-nav-exams").click();
     const examSection=historyPage.getByTestId("subject-exams");
     const examForm=examSection.locator("form").first();
     await examForm.locator('[name="title"]').fill("History release exam");
@@ -290,19 +317,22 @@ async function gotoHydrated(page, path) {
     activePage=historyStudentPage;
     await useEnglish(historyStudentPage);
     await gotoHydrated(historyStudentPage,"/");
-    await historyStudentPage.locator("#key").fill(accessKey);
+    await historyStudentPage.locator("#key").fill(subjectOnlyKey);
     await historyStudentPage.locator('form button[type="submit"]').click();
-    await expectPath(historyStudentPage,"**/student","history student signs in using existing key");
-    await gotoHydrated(historyStudentPage,"/subjects");
+    await expectPath(historyStudentPage,"**/history","history student signs in using subject key");
+    await historyStudentPage.getByTestId("subject-nav-questions").click();
     await historyStudentPage.getByText("History practice fixture",{exact:true}).first().waitFor({timeout:20000});
     assert(await historyStudentPage.getByText("Protected history test fixture",{exact:true}).count()===0,"Protected exam question leaked into practice");
     const practice=historyStudentPage.getByTestId("subject-practice-question");
     await practice.getByRole("radio",{name:"1920",exact:true}).check();
     await practice.getByRole("button",{name:"Submit answer",exact:true}).click();
+    await historyStudentPage.getByTestId("subject-nav-library").click();
     const learning=historyStudentPage.getByTestId("subject-learning");
     await learning.getByText("Revision recommended (below 60%)",{exact:true}).waitFor({timeout:20000});
+    await historyStudentPage.getByTestId("subject-nav-questions").click();
     await practice.getByRole("radio",{name:"1918",exact:true}).check();
     await practice.getByRole("button",{name:"Submit answer",exact:true}).click();
+    await historyStudentPage.getByTestId("subject-nav-library").click();
     await learning.getByRole("progressbar",{name:"Chronology",exact:true}).waitFor({timeout:20000});
     await historyStudentPage.waitForFunction(()=>document.querySelector('[data-testid="subject-learning"] [role="progressbar"][aria-label="Chronology"]')?.getAttribute("aria-valuenow")==="100");
     await learning.getByRole("button",{name:/History release lesson/}).click();
@@ -310,6 +340,7 @@ async function gotoHydrated(page, path) {
     await learning.getByRole("button",{name:"Mark lesson complete",exact:true}).click();
     await learning.getByRole("button",{name:"Marked complete",exact:true}).waitFor({timeout:20000});
     console.log("[ok] history lesson, timeline, completion and latest-answer topic mastery");
+    await historyStudentPage.getByTestId("subject-nav-exams").click();
     const studentExams=historyStudentPage.getByTestId("subject-exams");
     await studentExams.getByRole("button",{name:"Start exam",exact:true}).click();
     const taking=historyStudentPage.getByTestId("subject-exam-session");
@@ -327,8 +358,9 @@ async function gotoHydrated(page, path) {
     await historyStudentPage.waitForURL(baseUrl+"/",{timeout:20000});
     await historyStudentContext.close();
     activePage=historyPage;
-    await gotoHydrated(historyPage,"/subjects");
-    const review=historyPage.getByTestId("subject-exams").locator("details").filter({hasText:student.username});
+    await gotoHydrated(historyPage,"/history");
+    await historyPage.getByTestId("subject-nav-exams").click();
+    const review=historyPage.getByTestId("subject-exams").locator("details").filter({hasText:"release.history.student"});
     await review.locator("summary").click();
     await review.locator('[name="score"]').selectOption("0.5");
     await review.locator('[name="feedback"]').fill("Evidence explained.");

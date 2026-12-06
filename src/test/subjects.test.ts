@@ -45,3 +45,9 @@ it("scores coded multiple selections independent of order and rejects duplicates
   expect(gradeSubjectAnswer(q, [0, 1])).toBe(0);
   expect(() => gradeSubjectAnswer(q, [0, 0])).toThrow();
 });
+
+it("rejects a teacher assigned to the wrong subject and legacy student in a scoped workspace",()=>{
+const workspace:Workspace={id:"w",subject:"history",title:"History",curriculum_year:2027,teacher_id:"t"};
+expect(canAccessSubjectWorkspace({role:"teacher",teacherId:"t",subject:"english"},workspace,true,false)).toBe(false);
+expect(canAccessSubjectWorkspace({role:"student",studentId:"s",legacyAccess:true},workspace,true,false)).toBe(false);
+});

@@ -1089,8 +1089,48 @@ END $account_test$;`);
   } finally { await sql.unsafe("rollback"); }
 }
 
+async function verifyPlatformSubjects(){
+  await sql.unsafe("begin");
+  try{
+    await sql.unsafe(`DO $platform$
+DECLARE
+  owner_id uuid:=gen_random_uuid();
+  english_auth uuid:=gen_random_uuid();
+  history_auth uuid:=gen_random_uuid();
+  e uuid; h uuid; ew uuid; hw uuid; s uuid; blocked boolean;
+  suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+  INSERT INTO public.user_roles(user_id,role) VALUES(owner_id,'teacher');
+  e:=public.provision_subject_teacher(owner_id,english_auth,'english-'||suffix,'English','english','English workspace',2027);
+  h:=public.provision_subject_teacher(owner_id,history_auth,'history-'||suffix,'History','history','History workspace',2027);
+  SELECT id INTO ew FROM public.subject_workspaces WHERE teacher_id=e;
+  SELECT id INTO hw FROM public.subject_workspaces WHERE teacher_id=h;
+  IF ew IS NULL OR hw IS NULL OR EXISTS(SELECT 1 FROM public.user_roles WHERE user_id IN (english_auth,history_auth)) THEN RAISE EXCEPTION 'Teacher provisioning failed isolation'; END IF;
+  blocked:=false;
+  BEGIN INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(e,'history','Wrong',2027);
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Teacher subject mismatch accepted'; END IF;
+  blocked:=false;
+  BEGIN INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(ew,'az_history','Wrong','single','Test','["A","B"]'::jsonb,'0'::jsonb);
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'English workspace accepted history content'; END IF;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(ew,'english','Grammar','single','Test','["A","B"]'::jsonb,'0'::jsonb);
+  blocked:=false;
+  BEGIN INSERT INTO public.subject_lessons(workspace_id,strand,topic,title,body,material_kind) VALUES(hw,'az_history','Wrong','Wrong','Text','listening');
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'History workspace accepted language material'; END IF;
+  s:=public.create_subject_student(hw,history_auth,gen_random_uuid(),'Scoped','Student','scope-'||suffix,repeat('c',64),'CCCC');
+  blocked:=false;
+  BEGIN INSERT INTO public.subject_enrollments(workspace_id,student_id) VALUES(ew,s);
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Scoped student shared with another teacher'; END IF;
+END $platform$;`);
+    pass("Platform subject provisioning and database-level teacher/student/content separation");
+  }finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifyPlatformSubjects();
   await verifySubjectStudentAccounts();
   await verifySubjectLearning();
   await verifySubjectExams();

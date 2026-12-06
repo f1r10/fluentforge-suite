@@ -41,12 +41,12 @@ export function SubjectLearning({workspaceId,userId,teacher,subject,materialKind
         <label className="grid gap-1 text-sm">{t("subject_lesson_position")}<Input name="position" type="number" defaultValue={0} min={0} max={100000}/></label>
       </div>
       <label className="grid gap-1 text-sm">{t("subject_lesson_title")}<Input name="title" required maxLength={150}/></label>
-      <label className="grid gap-1 text-sm">{t("subject_lesson_body")}<Textarea name="body" rows={8} required maxLength={20000}/></label>
+      <label className="grid gap-1 text-sm">{t(subject==="history"?"subject_lesson_body":"subject_english_body")}<Textarea name="body" rows={8} required maxLength={20000}/></label>
       <label className="grid gap-1 text-sm">{t("subject_reference")}<Input name="reference" maxLength={1000}/></label>
       {subject==="history"&&<label className="grid gap-1 text-sm">{t("subject_timeline_hint")}<Textarea name="timeline" rows={5} maxLength={58000} placeholder="1918 | …"/></label>}
       <Button disabled={action.isPending}>{t("subject_lesson_create")}</Button>
     </form></details>}
-    <div className="grid gap-2 sm:grid-cols-2"><select aria-label={t("subject_"+subject)} className={field} value={strand} onChange={e=>setStrand(e.target.value)}><option value="">{t("subject_all")}</option>{subject==="english"?<option value="english">{t("subject_english")}</option>:<>{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select><Input aria-label={t("subject_filter")} placeholder={t("subject_filter")} value={filter} onChange={e=>setFilter(e.target.value)}/></div>
+    <div className="grid gap-2 sm:grid-cols-2"><select aria-label={t("subject_"+subject)} className={field} value={strand} onChange={e=>setStrand(e.target.value)}><option value="">{t("subject_all")}</option>{subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select><Input aria-label={t("subject_filter")} placeholder={t("subject_filter")} value={filter} onChange={e=>setFilter(e.target.value)}/></div>
     {!visible.length&&!query.isPending&&<p className="text-sm text-muted-foreground">{t("subject_lesson_empty")}</p>}
     {visible.map(l=>{
       const completed=query.data?.completion.filter(c=>c.lesson_id===l.id).length??0;
