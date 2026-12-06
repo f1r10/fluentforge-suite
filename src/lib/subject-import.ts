@@ -76,7 +76,7 @@ export function applyNumberedImportKeys(drafts:ImportDraft[], candidates:ImportC
   const answers=new Map<number,string>();
   const pairs=input.trim().split(/[\s,;]+/).filter(Boolean);
   // Accept 1A, 1-A, 1:A and 1. A (with optional spaces).
-  const normalized=input.trim().replace(/(\d+)\s*[.:)\-]?\s*([A-Fa-f])(?=\s|[,;]|$)/g,"$1:$2");
+  const normalized=input.trim().replace(/(\d+)\s*[.:)-]?\s*([A-Fa-f])(?=\s|[,;]|$)/g,"$1:$2");
   if(!pairs.length)throw new Error("Enter a numbered answer key.");
   for(const token of normalized.split(/[\s,;]+/).filter(Boolean)){
     const m=/^(\d+):([A-Fa-f])$/.exec(token);
