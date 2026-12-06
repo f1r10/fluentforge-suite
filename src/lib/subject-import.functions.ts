@@ -41,7 +41,7 @@ export const startSubjectImport=createServerFn({method:"POST"}).middleware([requ
    const signed=await db.storage.from(bucket).createSignedUrl(j.storage_path,60*60);
    if(signed.error||!signed.data)throw new Error("Could not authorize document processing.");
    const {getProcessingService}=await import("./processing.service");
-   const result=await getProcessingService().submitDocumentImport({sourceFileId:j.id,sourceUrl:signed.data.signedUrl,filename:j.original_filename,mimeType:null,profile:{expected_content:"questions",learning_language:workspace.subject==="history"?"az":"en",force_ocr:j.force_ocr===true,ocr_language:j.ocr_language},mode:"review"});
+   const result=await getProcessingService().submitDocumentImport({sourceFileId:j.id,sourceUrl:signed.data.signedUrl,filename:j.original_filename,mimeType:null,profile:{expected_content:"questions",learning_language:workspace.subject==="history"?"az":"en",history_booklet:workspace.subject==="history",force_ocr:j.force_ocr===true,ocr_language:j.ocr_language},mode:"review"});
    if(result.status==="not_implemented"||!result.jobId)throw new Error("Document processing service unavailable.");
    const saved=await db.from("subject_import_jobs").update({status:"queued",processor_job_id:result.jobId}).eq("workspace_id",workspace.id).eq("id",j.id);
    if(saved.error)throw new Error(saved.error.message);
