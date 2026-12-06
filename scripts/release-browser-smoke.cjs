@@ -369,6 +369,7 @@ async function gotoHydrated(page, path) {
     await catalogDetail.getByRole("button",{name:"Groups",exact:true}).click();
     await catalogDetail.getByRole("checkbox",{name:"History release group",exact:true}).check();
     await catalogDetail.getByRole("checkbox",{name:"History release group",exact:true}).waitFor({timeout:20000});
+    await historyPage.waitForFunction(()=>{const box=[...document.querySelectorAll('[data-testid="subject-catalog-detail"] input[type="checkbox"]')].find(x=>x.parentElement?.textContent?.trim()==="History release group");return box?.checked&&!box.disabled;});
     console.log("[ok] ordered catalog and group assignment");
     await addHistoryQuestion("Protected history test fixture",true);
     await addHistoryQuestion("Protected history written fixture",true,true);
