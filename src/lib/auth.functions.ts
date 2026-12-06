@@ -130,7 +130,7 @@ export const teacherLogin = createServerFn({ method: "POST" })
 
 export const studentLogin = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ key: z.string().trim().min(10).max(200) }).parse(d))
-  .handler(async ({ data }): Promise<Tokens> => {
+  .handler(async ({ data }): Promise<Tokens & { subjectOnly: boolean }> => {
     const { adminClient, sha256, checkRateLimit, recordAttempt, mintSession, decodeJwt } = await import("./security.server");
     const admin = await adminClient();
     const ip = clientIp();
@@ -138,7 +138,7 @@ export const studentLogin = createServerFn({ method: "POST" })
     await checkRateLimit(admin, "student", username || "unknown", ip);
     const { data: keyRow } = await admin
       .from("student_access_keys")
-      .select("student_id, students!inner(id, auth_user_id, status, deleted_at, username)")
+      .select("student_id, students!inner(id, auth_user_id, status, deleted_at, username, subject_only)")
       .eq("key_hash", sha256(data.key))
       .is("revoked_at", null)
       .maybeSingle();
@@ -149,16 +149,17 @@ export const studentLogin = createServerFn({ method: "POST" })
     }
     const session = await mintSession(admin, st.auth_user_id);
     const claims = decodeJwt(session.access_token);
-    await admin.from("student_sessions").insert({
+    const { error: sessionError } = await admin.from("student_sessions").insert({
       student_id: st.id,
       auth_session_id: String(claims["session_id"]),
       user_agent: userAgent(),
       ip,
     });
+    if (sessionError) throw new Error("Could not establish student session.");
     await admin.from("students").update({ last_active_at: new Date().toISOString() }).eq("id", st.id);
     await admin.from("activity_events").insert({ student_id: st.id, event_type: "login", details: { user_agent: userAgent() } as never });
     await recordAttempt(admin, "student", username, ip, true);
-    return { access_token: session.access_token, refresh_token: session.refresh_token };
+    return { access_token: session.access_token, refresh_token: session.refresh_token, subjectOnly: st.subject_only === true };
   });
 
 export const recoverTeacher = createServerFn({ method: "POST" })

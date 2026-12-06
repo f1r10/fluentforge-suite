@@ -21,9 +21,11 @@ export async function subjectActor(context: AuthContext): Promise<SubjectActor> 
     if (!teacher.data.enabled) throw new Error("Forbidden");
     return { role: "teacher", teacherId: teacher.data.id as string };
   }
-  const student = await context.supabase.rpc("current_student_id");
-  if (student.error || !student.data) throw new Error("Forbidden");
-  return { role: "student", studentId: student.data };
+  const student = await (context.supabase as unknown as SupabaseClient).rpc("current_subject_student_id");
+  if (student.error || !student.data || typeof student.data !== "string") throw new Error("Forbidden");
+  const profile = await db.from("students").select("subject_only").eq("id",student.data).single();
+  if(profile.error || !profile.data) throw new Error("Forbidden");
+  return { role: "student", studentId: student.data, legacyAccess: profile.data.subject_only === false };
 }
 
 export async function requireSubjectOwner(context: AuthContext) {
@@ -58,12 +60,12 @@ export async function subjectHome(context: AuthContext) {
     const members = await db.from("subject_enrollments").select("workspace_id").eq("student_id", actor.studentId).eq("active", true);
     if (members.error) throw new Error(members.error.message);
     const ids = (members.data ?? []).map((r) => r.workspace_id as string);
-    if (!ids.length) return { role: actor.role, workspaces: [] as Workspace[], teachers: [] as SubjectTeacher[] };
+    if (!ids.length) return { role: actor.role, legacyAccess: actor.legacyAccess === true, workspaces: [] as Workspace[], teachers: [] as SubjectTeacher[] };
     query = query.in("id", ids);
   }
   const rows = await query;
   if (rows.error) throw new Error(rows.error.message);
   const teachers = actor.role === "owner" ? await db.from("subject_teachers").select("id,username,display_name,enabled").order("display_name") : null;
   if (teachers?.error) throw new Error(teachers.error.message);
-  return { role: actor.role, workspaces: (rows.data ?? []) as Workspace[], teachers: (teachers?.data ?? []) as SubjectTeacher[] };
+  return { role: actor.role, legacyAccess: actor.role === "student" && actor.legacyAccess === true, workspaces: (rows.data ?? []) as Workspace[], teachers: (teachers?.data ?? []) as SubjectTeacher[] };
 }

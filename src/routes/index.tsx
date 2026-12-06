@@ -37,8 +37,9 @@ function StudentLogin() {
     e.preventDefault();
     setBusy(true); setError("");
     try {
-      await setTokens(await studentLogin({ data: { key } }));
-      navigate({ to: "/student" });
+      const session = await studentLogin({ data: { key } });
+      await setTokens({ access_token: session.access_token, refresh_token: session.refresh_token });
+      navigate({ to: session.subjectOnly ? "/subjects" : "/student" });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally { setBusy(false); }

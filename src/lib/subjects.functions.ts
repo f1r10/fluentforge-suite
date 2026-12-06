@@ -150,3 +150,50 @@ export const reviewSubjectAnswer = createServerFn({ method: "POST" }).middleware
     if (result.error) throw new Error("Attempt unavailable or already reviewed.");
     return { ok: true };
   });
+
+export const createSubjectStudent = createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+  .inputValidator(d=>workspaceInput.extend({username,firstName:z.string().trim().min(1).max(80),lastName:z.string().trim().min(1).max(80)}).parse(d))
+  .handler(async({context,data})=>{
+    const {scopedWorkspace}=await import("./subjects.server");
+    const {db}=await scopedWorkspace(context,data.workspaceId,true);
+    const {adminClient,randomPassword,randomToken,sha256,audit}=await import("./security.server");
+    const admin=await adminClient();
+    const existing=await db.from("students").select("id").eq("username",data.username).maybeSingle();
+    if(existing.error)throw new Error("Could not check username.");
+    if(existing.data)throw new Error("Username already exists. Ask the administrator to enroll existing students.");
+    const {data:auth,error}=await admin.auth.admin.createUser({email:"subject-student-"+randomToken(24).toLowerCase()+"@accounts.local",password:randomPassword(),email_confirm:true});
+    if(error||!auth.user)throw new Error("Could not create student.");
+    const key=data.username+"@"+randomToken(40);
+    const result=await db.rpc("create_subject_student",{p_workspace:data.workspaceId,p_actor:context.userId,p_auth_user:auth.user.id,p_first:data.firstName,p_last:data.lastName,p_username:data.username,p_key_hash:sha256(key),p_key_hint:key.slice(-4)});
+    if(result.error||!result.data){
+      await admin.auth.admin.deleteUser(auth.user.id);
+      throw new Error(result.error?.message??"Could not save student.");
+    }
+    await audit(admin,{actor_type:"teacher",actor_id:context.userId,action:"subject_student_created",entity_type:"student",entity_id:String(result.data),summary:"Created a subject-only student"});
+    return {key};
+  });
+
+export const setSubjectEnrollmentActive=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+  .inputValidator(d=>workspaceInput.extend({studentId:id,active:z.boolean()}).parse(d))
+  .handler(async({context,data})=>{
+    const {scopedWorkspace}=await import("./subjects.server");
+    const {db}=await scopedWorkspace(context,data.workspaceId,true);
+    // Restricted teachers can change an existing enrollment in their own
+    // workspace, not search or add another teacher's students.
+    const r=await db.from("subject_enrollments").update({active:data.active}).eq("workspace_id",data.workspaceId).eq("student_id",data.studentId).select("student_id").single();
+    if(r.error)throw new Error("Enrollment unavailable.");
+    return {ok:true};
+  });
+
+export const endSubjectSession=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+  .handler(async({context})=>{
+    const {subjectActor,subjectDb}=await import("./subjects.server");
+    const actor=await subjectActor(context);
+    if(actor.role!=="student")return {ok:true};
+    const claims=context.claims as Record<string,unknown>;
+    const sessionId=claims["session_id"];
+    if(typeof sessionId!=="string")throw new Error("Session unavailable.");
+    const r=await (await subjectDb()).from("student_sessions").update({revoked_at:new Date().toISOString(),last_seen_at:new Date().toISOString()}).eq("student_id",actor.studentId).eq("auth_session_id",sessionId).is("revoked_at",null);
+    if(r.error)throw new Error(r.error.message);
+    return {ok:true};
+  });

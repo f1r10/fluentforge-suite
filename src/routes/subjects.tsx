@@ -8,8 +8,7 @@ import { LanguageSelect } from "@/components/app/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { getSubjectHome, createSubjectTeacher, setSubjectTeacherEnabled, createSubjectWorkspace, enrollSubjectStudent, getSubjectWorkspace, publishSubjectQuestion, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer } from "@/lib/subjects.functions";
-import { endMySession } from "@/lib/student.functions";
+import { getSubjectHome, createSubjectTeacher, setSubjectTeacherEnabled, createSubjectWorkspace, enrollSubjectStudent, getSubjectWorkspace, publishSubjectQuestion, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, endSubjectSession } from "@/lib/subjects.functions";
 import { SubjectExams } from "@/components/app/SubjectExams";
 import { SubjectLearning } from "@/components/app/SubjectLearning";
 import { HISTORY_PROGRAM, SUBJECTS, type Answer, type SubjectQuestion, type TeacherQuestion, type Workspace, type SubjectTeacher, type SubjectAttempt, type SubjectEnrollment } from "@/lib/subjects";
@@ -55,7 +54,7 @@ function SubjectPortal() {
     try { await mutation.mutateAsync(action); return true; } catch { return false; }
   };
   async function signOut() {
-    if (home.data?.role === "student") await endMySession().catch(() => {});
+    if (home.data?.role === "student") await endSubjectSession().catch(() => {});
     await qc.cancelQueries();
     qc.clear();
     await supabase.auth.signOut();
@@ -67,7 +66,7 @@ function SubjectPortal() {
         <h1 className="flex items-center gap-2 font-semibold"><GraduationCap className="h-6 w-6 text-primary" />{t("subject_portal")}</h1>
         <div className="flex items-center gap-3">
           {home.data?.role === "owner" && <Link to="/teacher" className="text-sm underline">{t("subject_back")}</Link>}
-          {home.data?.role === "student" && <Link to="/student" className="text-sm underline">{t("subject_back")}</Link>}
+          {home.data?.role === "student" && home.data.legacyAccess && <Link to="/student" className="text-sm underline">{t("subject_back")}</Link>}
           <LanguageSelect />
           <Button size="sm" variant="outline" onClick={signOut}><LogOut className="mr-1 h-4 w-4" />{t("sign_out")}</Button>
         </div>
@@ -155,6 +154,12 @@ function QuestionForm({ workspace, run, busy }: { workspace: Workspace; run: Run
 
 function TeacherWorkspace({ workspace, questions, attempts, roster, owner, run, busy }: { workspace: Workspace; questions: TeacherQuestion[]; attempts: SubjectAttempt[]; roster: SubjectEnrollment[]; owner: boolean; run: Run; busy: boolean }) {
   const { t } = useI18n();
+  const [newKey,setNewKey]=useState("");
+  async function addStudent(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const target=e.currentTarget; const f=new FormData(target);
+    setNewKey("");
+    if(await run(async()=>{const r=await createSubjectStudent({data:{workspaceId:workspace.id,username:text(f,"username"),firstName:text(f,"firstName"),lastName:text(f,"lastName")}});setNewKey(r.key);}))target.reset();
+  }
   async function enroll(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const target = e.currentTarget; const f = new FormData(target);
     if (await run(() => enrollSubjectStudent({ data: { workspaceId: workspace.id, username: text(f, "username"), active: true } }))) target.reset();
@@ -163,8 +168,10 @@ function TeacherWorkspace({ workspace, questions, attempts, roster, owner, run, 
     <h2 className="text-xl font-semibold">{workspace.title}</h2>
     <Stats attempts={attempts} />
     <Panel title={t("subject_roster")}>
+      <details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">{t("subject_student_create")}</summary><form data-testid="subject-student-create" className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={addStudent}><Field label={t("first_name")}><Input name="firstName" required maxLength={80}/></Field><Field label={t("last_name")}><Input name="lastName" required maxLength={80}/></Field><Field label={t("username")}><Input name="username" required pattern={"[a-zA-Z0-9._\\-]{3,40}"} autoComplete="off"/></Field><Button className="self-end" disabled={busy}>{t("subject_student_create")}</Button></form></details>
+      {newKey && <div role="status" className="space-y-2 rounded-lg border p-3"><p className="text-sm font-medium">{t("subject_student_key_once")}</p><code className="block break-all select-all">{newKey}</code><Button size="sm" variant="outline" onClick={()=>setNewKey("")}>{t("subject_exam_close")}</Button></div>}
       {owner && <form className="flex flex-wrap gap-2" onSubmit={enroll}><Input className="max-w-sm" aria-label={t("username")} placeholder={t("username")} name="username" required /><Button disabled={busy}>{t("subject_enroll")}</Button></form>}
-      {roster.map((r) => <div key={r.student_id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{r.students?.first_name} {r.students?.last_name} @{r.students?.username} · {t(r.active ? "subject_enabled" : "subject_disabled")}</span>{owner && r.active && r.students && <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => enrollSubjectStudent({ data: { workspaceId: workspace.id, username: r.students!.username, active: false } }))}>{t("subject_remove")}</Button>}</div>)}
+      {roster.map((r) => <div key={r.student_id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{r.students?.first_name} {r.students?.last_name} @{r.students?.username} · {t(r.active ? "subject_enabled" : "subject_disabled")}</span>{<Button variant="outline" size="sm" disabled={busy} onClick={()=>void run(()=>setSubjectEnrollmentActive({data:{workspaceId:workspace.id,studentId:r.student_id,active:!r.active}}))}>{t(r.active?"subject_remove":"subject_enrollment_restore")}</Button>}</div>)}
     </Panel>
     <Panel title={t("subject_add_question")}><QuestionForm workspace={workspace} run={run} busy={busy} /></Panel>
     <Panel title={t("subject_question_bank")}>
