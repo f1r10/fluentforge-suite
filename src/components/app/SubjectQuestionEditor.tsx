@@ -6,6 +6,7 @@ import {Textarea} from "@/components/ui/textarea";
 import {useI18n} from "@/lib/i18n";
 import {draftToQuestion,type ImportDraft} from "@/lib/subject-import";
 import {publishSubjectQuestion} from "@/lib/subjects.functions";
+import {SubjectTopicInput} from "./SubjectOrganization";
 import {SubjectMediaPicker} from "./SubjectMedia";
 import type {Workspace} from "@/lib/subjects";
 
@@ -30,7 +31,7 @@ export function SubjectQuestionFields({draft,onChange,workspace,situation,import
  return <div className="space-y-4">
   <div className="grid gap-3 md:grid-cols-3">
     <label className="grid gap-1 text-sm font-medium">{t("subject_"+workspace.subject)}<select name="strand" className={field} value={draft.strand} onChange={e=>set({strand:e.target.value as ImportDraft["strand"]})}>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select></label>
-    <label className="grid gap-1 text-sm font-medium">{t("subject_topic")}<Input name="topic" value={draft.topic} onChange={e=>set({topic:e.target.value})} required maxLength={150}/></label>
+    <label className="grid gap-1 text-sm font-medium">{t("subject_topic")}<SubjectTopicInput workspaceId={workspace.id} strand={draft.strand} value={draft.topic} onChange={topic=>set({topic})}/></label>
     <label className="grid gap-1 text-sm font-medium">{t("subject_question")}<select className={field} name="kind" value={draft.kind} onChange={e=>set({kind:e.target.value as ImportDraft["kind"],key:"",options:e.target.value==="source_written"?[]:draft.options.length>=2?draft.options:["","","",""]})}>{kinds.map(k=><option key={k} value={k}>{t("subject_"+k)}</option>)}</select></label>
   </div>
   <label className="grid gap-1 text-sm font-medium">{t("subject_question")}<Textarea name="prompt" rows={4} value={draft.prompt} onChange={e=>set({prompt:e.target.value})} required maxLength={5000}/></label>

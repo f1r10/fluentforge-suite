@@ -292,6 +292,22 @@ async function gotoHydrated(page, path) {
       assert(await questionForm.count()===1,"Subject question form duplicated after publishing");
       await historyPage.waitForFunction(()=>document.querySelector('[data-testid="subject-question-form"] [name="prompt"]')?.value==="");
     }
+    await historyPage.getByTestId("subject-nav-topics").click();
+    const topics=historyPage.getByTestId("subject-topics");
+    const topicForm=topics.getByTestId("subject-topic-create");
+    await topicForm.locator('[name="name"]').fill("Chronology");
+    await topicForm.locator('[name="grade"]').fill("9");
+    await topicForm.locator('[name="period"]').fill("Modern history");
+    await topicForm.getByRole("button",{name:"Create topic",exact:true}).click();
+    await topics.getByRole("heading",{name:"Chronology",exact:true}).waitFor({timeout:20000});
+    await historyPage.getByTestId("subject-nav-groups").click();
+    const groups=historyPage.getByTestId("subject-groups");
+    await groups.locator('[name="name"]').fill("History release group");
+    await groups.getByRole("button",{name:"Create group",exact:true}).click();
+    await groups.getByRole("heading",{name:"History release group",exact:true}).first().waitFor({timeout:20000});
+    await groups.getByRole("button",{name:"Add student",exact:true}).first().click();
+    await groups.getByText("Group members (1)",{exact:true}).waitFor({timeout:20000});
+    console.log("[ok] scoped taxonomy and student group membership");
     await historyPage.getByTestId("subject-nav-media").click();
     const scopedMedia=historyPage.getByTestId("subject-media-library");
     await scopedMedia.locator('[name="media"]').setInputFiles({name:"history-map-fixture.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1cAAAAASUVORK5CYII=","base64")});

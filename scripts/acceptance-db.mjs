@@ -62,6 +62,9 @@ async function verifySchemaSecurity() {
     "subject_teacher_sessions",
     "subject_import_jobs",
     "subject_media",
+    "subject_topics",
+    "subject_groups",
+    "subject_group_members",
     "subject_workspaces",
     "subject_enrollments",
     "subject_questions",
@@ -832,7 +835,7 @@ END $test$;`);
 }
 
 async function verifySubjectIsolation() {
-  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
+  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_topics", "subject_groups", "subject_group_members", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
   const privileges = await sql`
     select table_name,
       has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,

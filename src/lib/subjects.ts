@@ -39,6 +39,7 @@ export type SubjectQuestion = {
   workspace_id: string;
   strand: "az_history" | "world_history" | "english";
   topic: string;
+  topic_id?: string;
   kind: z.infer<typeof questionKind>;
   prompt: string;
   source_text: string;
