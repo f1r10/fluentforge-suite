@@ -64,3 +64,37 @@ def test_booklet_parser_flags_duplicate_labels_and_preserves_visual_tasks():
     assert items[1]["payload"]["visual_required"]
     assert len(items[1]["payload"]["payload"]["options"]) == 5
     assert items[1]["payload"]["answer_key"]["correct"] == []
+
+
+def test_document_worker_uses_booklet_parser(monkeypatch, tmp_path):
+    from app import worker
+
+    source = tmp_path / "history.pdf"
+    with fitz.open() as doc:
+        cover = doc.new_page()
+        cover.insert_text((50, 100), "2 sual var")
+        page = doc.new_page()
+        page.insert_text((40, 100), "1. First question")
+        page.insert_text((55, 120), "1.First statement")
+        page.insert_text((55, 140), "A) First  B) Second")
+        page.insert_text((310, 100), "2.")
+        page.draw_rect(fitz.Rect(330, 130, 390, 180))
+        doc.save(source)
+    events = []
+    monkeypatch.setattr(worker, "_download_source", lambda *args: source)
+    monkeypatch.setattr(worker, "update_job", lambda job_id, **kwargs: events.append(kwargs))
+    worker._process_document_import({
+        "id": "test",
+        "request": {"source_url": "http://test/history.pdf", "filename": "history.pdf",
+                    "profile": {"history_booklet": True, "expected_content": "questions"}, "mode": "review"},
+    })
+    final = events[-1]
+    assert final["status"] == "needs_review"
+    assert final["extraction_method"] == "pdf_native_booklet"
+    items = final["result"]["items"]
+    assert len(items) == 2
+    assert "1.First statement" in items[0]["payload"]["prompt"]
+    assert [o["text"] for o in items[0]["payload"]["payload"]["options"]] == ["First", "Second"]
+    assert items[1]["payload"]["visual_required"]
+    assert items[1]["payload"]["prompt"] == "2. Sualın orijinal şəklinə baxın."
+    assert not source.exists()
