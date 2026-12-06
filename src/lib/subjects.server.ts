@@ -1,0 +1,69 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import { adminClient } from "./security.server";
+import type { SubjectTeacher, Workspace } from "./subjects";
+
+export type SubjectActor = { role: "owner" } | { role: "teacher"; teacherId: string } | { role: "student"; studentId: string };
+type AuthContext = { userId: string; supabase: SupabaseClient<Database> };
+
+// The adapter stays compatible with both existing PostgREST runtimes.
+// These new tables are service-only and intentionally unavailable to browser clients.
+export async function subjectDb(): Promise<SupabaseClient> {
+  return (await adminClient()) as unknown as SupabaseClient;
+}
+
+export async function subjectActor(context: AuthContext): Promise<SubjectActor> {
+  const db = await subjectDb();
+  const role = await db.from("user_roles").select("role").eq("user_id", context.userId).eq("role", "teacher").maybeSingle();
+  if (role.error) throw new Error("Authorization unavailable.");
+  if (role.data) return { role: "owner" };
+  const teacher = await db.from("subject_teachers").select("id,enabled").eq("auth_user_id", context.userId).maybeSingle();
+  if (teacher.error) throw new Error("Authorization unavailable.");
+  if (teacher.data) {
+    if (!teacher.data.enabled) throw new Error("Forbidden");
+    return { role: "teacher", teacherId: teacher.data.id as string };
+  }
+  const student = await context.supabase.rpc("current_student_id");
+  if (student.error || !student.data) throw new Error("Forbidden");
+  return { role: "student", studentId: student.data };
+}
+
+export async function requireSubjectOwner(context: AuthContext) {
+  const actor = await subjectActor(context);
+  if (actor.role !== "owner") throw new Error("Forbidden");
+  return actor;
+}
+
+export async function scopedWorkspace(context: AuthContext, id: string, write = false) {
+  const actor = await subjectActor(context);
+  if (write && actor.role === "student") throw new Error("Forbidden");
+  const db = await subjectDb();
+  const row = await db.from("subject_workspaces").select("*").eq("id", id).maybeSingle();
+  if (row.error || !row.data) throw new Error("Workspace unavailable.");
+  const workspace = row.data as Workspace;
+  if (actor.role === "teacher" && workspace.teacher_id !== actor.teacherId) throw new Error("Forbidden");
+  if (actor.role === "student") {
+    const member = await db.from("subject_enrollments").select("student_id").eq("workspace_id", id).eq("student_id", actor.studentId).eq("active", true).maybeSingle();
+    if (member.error || !member.data) throw new Error("Forbidden");
+  }
+  return { db, actor, workspace };
+}
+
+export async function subjectHome(context: AuthContext) {
+  const actor = await subjectActor(context);
+  const db = await subjectDb();
+  let query = db.from("subject_workspaces").select("*").order("title");
+  if (actor.role === "teacher") query = query.eq("teacher_id", actor.teacherId);
+  if (actor.role === "student") {
+    const members = await db.from("subject_enrollments").select("workspace_id").eq("student_id", actor.studentId).eq("active", true);
+    if (members.error) throw new Error(members.error.message);
+    const ids = (members.data ?? []).map((r) => r.workspace_id as string);
+    if (!ids.length) return { role: actor.role, workspaces: [] as Workspace[], teachers: [] as SubjectTeacher[] };
+    query = query.in("id", ids);
+  }
+  const rows = await query;
+  if (rows.error) throw new Error(rows.error.message);
+  const teachers = actor.role === "owner" ? await db.from("subject_teachers").select("id,username,display_name,enabled").order("display_name") : null;
+  if (teachers?.error) throw new Error(teachers.error.message);
+  return { role: actor.role, workspaces: (rows.data ?? []) as Workspace[], teachers: (teachers?.data ?? []) as SubjectTeacher[] };
+}
