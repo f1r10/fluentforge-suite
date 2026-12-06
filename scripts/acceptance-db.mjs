@@ -65,6 +65,10 @@ async function verifySchemaSecurity() {
     "subject_topics",
     "subject_groups",
     "subject_group_members",
+    "subject_catalogs",
+    "subject_catalog_items",
+    "subject_catalog_students",
+    "subject_catalog_groups",
     "subject_workspaces",
     "subject_enrollments",
     "subject_questions",
@@ -120,6 +124,11 @@ async function verifySchemaSecurity() {
     "register_subject_teacher_session",
     "begin_subject_teacher_reset",
     "commit_subject_import",
+    "subject_catalog_visible",
+    "subject_catalog_page",
+    "subject_catalog_add_item",
+    "subject_catalog_move_item",
+    "subject_catalog_list",
   ];
   const functionRows = await sql`
     select
@@ -835,7 +844,7 @@ END $test$;`);
 }
 
 async function verifySubjectIsolation() {
-  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_topics", "subject_groups", "subject_group_members", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
+  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_topics", "subject_groups", "subject_group_members", "subject_catalogs", "subject_catalog_items", "subject_catalog_students", "subject_catalog_groups", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
   const privileges = await sql`
     select table_name,
       has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,
@@ -1204,8 +1213,61 @@ END $scoped_import$;`);
   pass("Scoped import authorization, duplicate prevention, atomic rollback and cross-workspace media protection");
  }finally{await sql.unsafe("rollback");}
 }
+async function verifyScopedOrganization(){
+ await sql.unsafe("begin");
+ try{
+  await sql.unsafe(`DO $org_test$
+DECLARE
+ auth_a uuid:=gen_random_uuid(); auth_b uuid:=gen_random_uuid(); ta uuid; tb uuid; wa uuid; wb uuid; sa uuid; sb uuid;
+ ga uuid; ca uuid; qa uuid; qb uuid; protected uuid; topic uuid; topic2 uuid; blocked boolean; items jsonb;
+ suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(auth_a,'org-a-'||suffix,'A') RETURNING id INTO ta;
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(auth_b,'org-b-'||suffix,'B') RETURNING id INTO tb;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(ta,'history','A',2027) RETURNING id INTO wa;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(tb,'history','B',2027) RETURNING id INTO wb;
+ sa:=public.create_subject_student(wa,auth_a,gen_random_uuid(),'A','Student','org-sa-'||suffix,repeat('a',64),'AAAA');
+ sb:=public.create_subject_student(wb,auth_b,gen_random_uuid(),'B','Student','org-sb-'||suffix,repeat('b',64),'BBBB');
+ INSERT INTO public.subject_groups(workspace_id,name) VALUES(wa,'Group A') RETURNING id INTO ga;
+ blocked:=false;
+ BEGIN INSERT INTO public.subject_group_members(workspace_id,group_id,student_id) VALUES(wa,ga,sb);
+ EXCEPTION WHEN check_violation OR foreign_key_violation THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Cross-workspace group member accepted'; END IF;
+ INSERT INTO public.subject_group_members(workspace_id,group_id,student_id) VALUES(wa,ga,sa);
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(wa,'az_history','Test Topic','single','A','["A","B"]','0') RETURNING id,topic_id INTO qa,topic;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(wa,'az_history','test topic','single','A2','["A","B"]','0') RETURNING topic_id INTO topic2;
+ IF topic IS DISTINCT FROM topic2 THEN RAISE EXCEPTION 'Topic normalization did not resolve canonical ID'; END IF;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(wb,'az_history','Test','single','B','["A","B"]','0') RETURNING id INTO qb;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only) VALUES(wa,'az_history','Test','single','Protected','["A","B"]','0',true) RETURNING id INTO protected;
+ INSERT INTO public.subject_catalogs(workspace_id,title,visibility) VALUES(wa,'Catalog','assigned') RETURNING id INTO ca;
+ IF public.subject_catalog_visible(wa,ca,sa) THEN RAISE EXCEPTION 'Unassigned catalog visible'; END IF;
+ INSERT INTO public.subject_catalog_groups(workspace_id,catalog_id,group_id) VALUES(wa,ca,ga);
+ IF NOT public.subject_catalog_visible(wa,ca,sa) OR public.subject_catalog_visible(wa,ca,sb) THEN RAISE EXCEPTION 'Catalog visibility violated'; END IF;
+ PERFORM public.subject_catalog_add_item(wa,ca,auth_a,'question',qa);
+ PERFORM public.subject_catalog_add_item(wa,ca,auth_a,'question',qa);
+ items:=public.subject_catalog_page(wa,ca,sa,0,30);
+ IF items->>'total'<>'1' THEN RAISE EXCEPTION 'Catalog duplicate item accepted'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_catalog_add_item(wa,ca,auth_a,'question',qb);
+ EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign question accepted'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_catalog_add_item(wa,ca,auth_a,'question',protected);
+ EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Protected exam question accepted in learner catalog'; END IF;
+ UPDATE public.subject_groups SET archived_at=now() WHERE id=ga;
+ IF public.subject_catalog_visible(wa,ca,sa) THEN RAISE EXCEPTION 'Archived group grants catalog access'; END IF;
+ UPDATE public.subject_catalogs SET visibility='all' WHERE id=ca;
+ IF NOT public.subject_catalog_visible(wa,ca,sa) THEN RAISE EXCEPTION 'Published catalog unavailable'; END IF;
+ UPDATE public.subject_questions SET active=false WHERE id=qa;
+ IF public.subject_catalog_page(wa,ca,sa,0,30)->>'total'<>'0' THEN RAISE EXCEPTION 'Archived question leaked'; END IF;
+END $org_test$;`);
+  pass("Scoped taxonomy normalization, group membership and catalog assignment/content isolation");
+ }finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifyScopedOrganization();
   await verifyScopedImportsAndMedia();
   await verifyPlatformSubjects();
   await verifySubjectStudentAccounts();

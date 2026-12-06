@@ -252,13 +252,14 @@ export const resetSubjectTeacherPassword=createServerFn({method:"POST"}).middlew
   });
 
 export const listSubjectQuestions=createServerFn({method:"GET"}).middleware([requireSupabaseAuth])
-.inputValidator(d=>workspaceInput.extend({page:z.number().int().min(0).max(10000).default(0),search:z.string().max(200).default(""),strand:z.enum(["","az_history","world_history","english"]).default(""),section:z.enum(["all","questions","situations","exam_pool"]).default("all"),grade:z.number().int().min(1).max(12).optional(),period:z.string().max(100).default(""),status:z.enum(["all","active","archived"]).default("active")}).parse(d))
+.inputValidator(d=>workspaceInput.extend({page:z.number().int().min(0).max(10000).default(0),search:z.string().max(200).default(""),strand:z.enum(["","az_history","world_history","english"]).default(""),section:z.enum(["all","questions","situations","exam_pool","practice_pool"]).default("all"),grade:z.number().int().min(1).max(12).optional(),period:z.string().max(100).default(""),status:z.enum(["all","active","archived"]).default("active")}).parse(d))
 .handler(async({context,data})=>{
  const {scopedWorkspace}=await import("./subjects.server");const {db,actor,workspace}=await scopedWorkspace(context,data.workspaceId);
  const teacher=actor.role!=="student";const size=30;
  let q=db.from("subject_questions").select((teacher?"*":publicQuestionFields)+",subject_topics!inner(id,grade,period)",{count:"exact"}).eq("workspace_id",workspace.id).order("created_at",{ascending:false}).order("id",{ascending:false}).range(data.page*size,(data.page+1)*size-1);
  if(!teacher){if(data.section==="exam_pool")throw new Error("Forbidden");q=q.eq("active",true).eq("exam_only",false);}
  else if(data.section==="exam_pool")q=q.eq("active",true).eq("exam_only",true);
+ else if(data.section==="practice_pool")q=q.eq("active",true).eq("exam_only",false);
  else if(data.status!=="all")q=q.eq("active",data.status==="active");
  if(data.strand)q=q.eq("strand",data.strand);
  if(data.grade)q=q.eq("subject_topics.grade",data.grade);

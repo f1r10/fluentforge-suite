@@ -55,7 +55,12 @@ export const getSubjectCatalog=createServerFn({method:"GET"}).middleware([requir
   if(actor.role==="student")q=q.eq("active",true);
   const x=await q;if(x.error)throw new Error(x.error.message);lessons=(x.data??[]) as unknown as SubjectLesson[];
  }
- return {catalog:meta.data as SubjectCatalog,items:rows.map(i=>({...i,question:questions.find(q=>q.id===i.question_id),lesson:lessons.find(l=>l.id===i.lesson_id)})).filter(i=>actor.role!=="student"||i.question||i.lesson),total:Number(r.data.total??0),pageSize:30};
+ let completedLessonIds:string[]=[];
+ if(actor.role==="student"&&lIds.length){
+  const completion=await db.from("subject_lesson_completion").select("lesson_id").eq("workspace_id",data.workspaceId).eq("student_id",actor.studentId).in("lesson_id",lIds);
+  if(completion.error)throw new Error(completion.error.message);completedLessonIds=(completion.data??[]).map(r=>String(r.lesson_id));
+ }
+ return {completedLessonIds,catalog:meta.data as SubjectCatalog,items:rows.map(i=>({...i,question:questions.find(q=>q.id===i.question_id),lesson:lessons.find(l=>l.id===i.lesson_id)})).filter(i=>actor.role!=="student"||i.question||i.lesson),total:Number(r.data.total??0),pageSize:30};
 });
 export const listSubjectCatalogLessons=createServerFn({method:"GET"}).middleware([requireSupabaseAuth])
 .inputValidator(d=>scope.extend({page,search}).parse(d))

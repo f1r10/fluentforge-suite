@@ -1,15 +1,17 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useState, useDeferredValue, type FormEvent, type ReactNode } from "react";
-import { BookOpen, GraduationCap, History, LogOut, Users, LayoutDashboard, FileQuestion, LibraryBig, ClipboardList, Map, Inbox, Headphones, BookType, ScrollText, FileUp, Search, Images, FolderTree, UsersRound } from "lucide-react";
+import { BookOpen, GraduationCap, History, LogOut, Users, LayoutDashboard, FileQuestion, LibraryBig, ClipboardList, Map, Inbox, Headphones, BookType, ScrollText, FileUp, Search, Images, FolderTree, UsersRound, FolderOpen } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useI18n } from "@/lib/i18n";
 import { LanguageSelect } from "@/components/app/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { getSubjectHome, getSubjectWorkspace, listSubjectQuestions, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, rotateSubjectStudentKey, endSubjectSession } from "@/lib/subjects.functions";
+import { getSubjectHome, getSubjectWorkspace, listSubjectQuestions, archiveSubjectQuestion, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, rotateSubjectStudentKey, endSubjectSession } from "@/lib/subjects.functions";
 import { SubjectQuestionEditor } from "@/components/app/SubjectQuestionEditor";
+import {SubjectPracticeQuestion} from "@/components/app/SubjectPracticeQuestion";
+import {SubjectCatalogs} from "@/components/app/SubjectCatalogs";
 import {SubjectTopics,SubjectGroups} from "@/components/app/SubjectOrganization";
 import {listSubjectRoster} from "@/lib/subject-organization.functions";
 import {SubjectMediaLibrary} from "@/components/app/SubjectMedia";
@@ -28,14 +30,11 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   return <section className="space-y-4 rounded-xl border bg-card p-4 shadow-sm md:p-6"><h2 className="text-lg font-semibold">{title}</h2>{children}</section>;
 }
 function text(form: FormData, name: string) { return String(form.get(name) ?? ""); }
-function parseOrder(value: string) {
-  return value.trim().split(/[\s,]+/).map((part) => /^\d+$/.test(part) ? Number(part) - 1 : -1);
-}
 function displayAnswer(answer: Answer) {
   return typeof answer === "number" ? String(answer + 1) : Array.isArray(answer) ? answer.map((n) => n + 1).join(" → ") : answer;
 }
 
-type Page="topics"|"groups"|"media"|"sources"|"overview"|"students"|"questions"|"situations"|"library"|"exams"|"review"|"atlas"|"reading"|"listening"|"vocabulary";
+type Page="catalogs"|"topics"|"groups"|"media"|"sources"|"overview"|"students"|"questions"|"situations"|"library"|"exams"|"review"|"atlas"|"reading"|"listening"|"vocabulary";
 export function SubjectDashboard({userId,subject}:{userId:string;subject:SubjectType}){
   const {t}=useI18n();const qc=useQueryClient();const navigate=useNavigate();const [selected,setSelected]=useState("");const [page,setPage]=useState<Page>("overview");
   const home=useQuery({queryKey:["subjects",userId,"home"],queryFn:()=>getSubjectHome(),retry:false});
@@ -46,7 +45,7 @@ export function SubjectDashboard({userId,subject}:{userId:string;subject:Subject
   const run:Run=async fn=>{try{await mutation.mutateAsync(fn);return true;}catch{return false;}};
   async function signOut(){if(home.data?.role==="student"||home.data?.role==="teacher")await endSubjectSession().catch(()=>{});await qc.cancelQueries();qc.clear();await supabase.auth.signOut();navigate({to:"/",replace:true});}
   const teacher=home.data?.role==="teacher";
-  const nav:{id:Page;label:string;icon:typeof BookOpen}[]=[{id:"overview",label:"dashboard",icon:LayoutDashboard},...(teacher?[{id:"students" as const,label:"students",icon:Users},{id:"groups" as const,label:"subject_groups_title",icon:UsersRound}]:[]),{id:"questions",label:"subject_question_bank",icon:FileQuestion},...(subject==="history"?[{id:"situations" as const,label:"history_situations",icon:ScrollText}]:[]),...(teacher?[{id:"media" as const,label:"subject_media_library",icon:Images}]:[]),{id:"library",label:"library",icon:LibraryBig},...(teacher?[{id:"sources" as const,label:"subject_import_title",icon:FileUp},{id:"topics" as const,label:"subject_topics_title",icon:FolderTree}]:[]),...(subject==="history"?[{id:"atlas" as const,label:"history_atlas",icon:Map}]:[{id:"vocabulary" as const,label:"vocabulary",icon:BookType},{id:"reading" as const,label:"readings",icon:BookOpen},{id:"listening" as const,label:"listenings",icon:Headphones}]),{id:"exams",label:"exams",icon:ClipboardList},{id:"review",label:"subject_recent",icon:Inbox}];
+  const nav:{id:Page;label:string;icon:typeof BookOpen}[]=[{id:"overview",label:"dashboard",icon:LayoutDashboard},...(teacher?[{id:"students" as const,label:"students",icon:Users},{id:"groups" as const,label:"subject_groups_title",icon:UsersRound}]:[]),{id:"questions",label:"subject_question_bank",icon:FileQuestion},...(subject==="history"?[{id:"situations" as const,label:"history_situations",icon:ScrollText}]:[]),...(teacher?[{id:"media" as const,label:"subject_media_library",icon:Images}]:[]),{id:"library",label:"library",icon:LibraryBig},...(teacher?[{id:"sources" as const,label:"subject_import_title",icon:FileUp},{id:"topics" as const,label:"subject_topics_title",icon:FolderTree}]:[]),...(subject==="history"?[{id:"atlas" as const,label:"history_atlas",icon:Map}]:[{id:"vocabulary" as const,label:"vocabulary",icon:BookType},{id:"reading" as const,label:"readings",icon:BookOpen},{id:"listening" as const,label:"listenings",icon:Headphones}]),{id:"catalogs",label:"subject_catalogs_title",icon:FolderOpen},{id:"exams",label:"exams",icon:ClipboardList},{id:"review",label:"subject_recent",icon:Inbox}];
   const data=detail.data;
   return <div className="flex min-h-screen flex-col bg-background md:flex-row">
   <aside className="border-b bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col md:border-b-0 md:border-r"><div className="p-4"><h1 className="flex items-center gap-2 text-lg font-bold">{subject==="history"?<History className="h-6 w-6 text-primary"/>:<GraduationCap className="h-6 w-6 text-primary"/>}{t("subject_"+subject)}</h1><p className="mt-1 text-xs text-muted-foreground">{teacher?t("subject_teacher_login"):t("student_sign_in")}</p></div><nav className="flex gap-1 overflow-x-auto p-2 md:flex-1 md:flex-col md:overflow-y-auto">{nav.map(n=><button type="button" key={n.id} data-testid={"subject-nav-"+n.id} onClick={()=>setPage(n.id)} aria-current={page===n.id?"page":undefined} className={"flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-left text-sm "+(page===n.id?"bg-sidebar-accent font-semibold text-primary":"hover:bg-sidebar-accent")}><n.icon className="h-4 w-4"/>{t(n.label)}</button>)}</nav><div className="flex flex-wrap gap-2 border-t p-3 md:block md:space-y-2"><LanguageSelect/><Button variant="outline" size="sm" onClick={signOut}><LogOut className="mr-1 h-4 w-4"/>{t("sign_out")}</Button></div></aside>
@@ -59,6 +58,7 @@ export function SubjectDashboard({userId,subject}:{userId:string;subject:Subject
     {["students","questions","situations","review"].includes(page)&&(teacher?<TeacherWorkspace key={"teacher-"+workspace.id+"-"+page} workspace={workspace} questions={data.questions as TeacherQuestion[]} attempts={data.attempts} roster={data.roster} run={run} busy={mutation.isPending} page={page}/>:<StudentWorkspace key={"student-"+workspace.id+"-"+page} workspace={workspace} questions={data.questions} attempts={data.attempts} run={run} busy={mutation.isPending} page={page}/>)}
     {(["library","reading","listening","vocabulary"].includes(page))&&<SubjectLearning key={workspace.id+"-"+page} workspaceId={workspace.id} userId={userId} teacher={teacher} subject={subject} materialKind={page==="reading"||page==="listening"||page==="vocabulary"?page:"library"}/>}
     {page==="exams"&&<SubjectExams key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={teacher} subject={subject} questions={data.questions} roster={data.roster}/>}
+    {page==="catalogs"&&<SubjectCatalogs key={workspace.id} workspace={workspace} userId={userId} teacher={teacher}/>}
     {page==="topics"&&teacher&&<SubjectTopics key={workspace.id} workspace={workspace}/>}
     {page==="groups"&&teacher&&<SubjectGroups key={workspace.id} workspace={workspace}/>}
     {page==="media"&&teacher&&<SubjectMediaLibrary key={workspace.id} workspace={workspace}/>}
@@ -135,29 +135,10 @@ function StudentWorkspace({ workspace, questions, attempts, run, busy,page }: { 
       <div className="grid gap-3 sm:grid-cols-2"><Field label={t("subject_"+workspace.subject)}><select value={strand} onChange={(e) => {setStrand(e.target.value);setBankPage(0);}} className={fieldClass}><option value="">{t("subject_all")}</option>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select></Field><Field label={t("subject_filter")}><Input value={filter} onChange={(e) => {setFilter(e.target.value);setBankPage(0);}} /></Field></div>
       {filtered.length > 0 && <Field label={t("subject_question")}><select value={question?.id ?? ""} className={fieldClass} onChange={(e) => setQuestionId(e.target.value)}>{filtered.map((q) => <option key={q.id} value={q.id}>{q.topic} · {q.prompt.slice(0, 75)}</option>)}</select></Field>}
       {bankQuery.error&&<p role="alert" className="text-destructive">{bankQuery.error.message}</p>}{bankQuery.isFetching&&<p role="status">{t("loading")}</p>}<BankPagination page={bankPage} total={bankQuery.data?.total??0} pageSize={bankQuery.data?.pageSize??30} setPage={setBankPage}/>
-      {question ? <StudentQuestion key={question.id} workspace={workspace} question={question} run={run} busy={busy} /> : <p>{t("subject_no_questions")}</p>}
+      {question ? <SubjectPracticeQuestion key={question.id} workspace={workspace} question={question} run={run} busy={busy} /> : <p>{t("subject_no_questions")}</p>}
     </Panel>}
     {page==="review"&&<Panel title={t("subject_recent")}>{attempts.length === 0 && <p>{t("subject_no_attempts")}</p>}{attempts.map((a) => <article key={a.id} className="space-y-1 border-t pt-3 text-sm"><p className="font-medium">{questions.find((q) => q.id === a.question_id)?.prompt ?? t("subject_archived")}</p><p>{t("subject_answer")}: {displayAnswer(a.submitted_answer)}</p><p>{a.score === null ? t("subject_pending") : t("subject_score") + ": " + a.score + " / 1"}</p>{a.feedback && <p className="whitespace-pre-wrap">{t("subject_feedback")}: {a.feedback}</p>}</article>)}</Panel>}
   </div>;
-}
-
-function StudentQuestion({ workspace, question, run, busy }: { workspace: Workspace; question: SubjectQuestion; run: Run; busy: boolean }) {
-  const { t } = useI18n();
-  const [result, setResult] = useState<{ score: number | null; feedback: string | null } | null>(null);
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault(); const f = new FormData(e.currentTarget);
-    const raw = text(f, "answer");
-    const answer = question.kind === "single" ? (raw === "" ? -1 : Number(raw)) : question.kind === "chronology" ? parseOrder(raw) : question.kind === "multi_select" ? f.getAll("answer").map(Number) : raw;
-    await run(async () => { const response = await submitSubjectAnswer({ data: { workspaceId: workspace.id, questionId: question.id, answer } }); setResult(response); return response; });
-  }
-  return <form data-testid="subject-practice-question" onSubmit={submit} className="space-y-4 rounded-lg border bg-background p-4">
-    <p className="text-xs text-muted-foreground">{question.topic} · {t("subject_" + question.kind)}</p>
-    {question.source_text && <blockquote className="whitespace-pre-wrap rounded-md border-l-4 border-primary bg-muted p-4 text-sm">{question.source_text}{question.source_reference && <footer className="mt-2 text-xs text-muted-foreground">{question.source_reference}</footer>}</blockquote>}
-    <p className="whitespace-pre-wrap font-semibold">{question.prompt}</p>{question.image_url&&<img src={question.image_url} alt={question.image_name??t("subject_media_question_image")} className="max-h-[36rem] max-w-full rounded border object-contain"/>}
-    {question.kind === "single" ? <fieldset className="space-y-2">{question.options.map((option, i) => <label key={i} className="flex cursor-pointer items-center gap-3 rounded-md border p-3"><input type="radio" name="answer" value={i} required />{option}</label>)}</fieldset> : question.kind === "multi_select" ? <fieldset className="space-y-2">{question.options.map((option, i) => <label key={i} className="flex cursor-pointer items-center gap-3 rounded-md border p-3"><input type="checkbox" name="answer" value={i} />{option}</label>)}</fieldset> : question.kind === "chronology" ? <><ol className="list-decimal space-y-1 pl-6">{question.options.map((option, i) => <li key={i}>{option}</li>)}</ol><Field label={t("subject_order_hint")}><Input name="answer" required placeholder="3 1 2" /></Field></> : <Field label={t("subject_answer")}><Textarea name="answer" rows={6} required maxLength={5000} /></Field>}
-    <Button disabled={busy}>{t("subject_submit")}</Button>
-    {result && <div role="status" className="rounded-md border bg-muted p-3 text-sm"><strong>{result.score === null ? t("subject_pending") : result.score === 1 ? t("subject_correct") : t("subject_wrong")}</strong>{result.feedback && <p className="mt-2 whitespace-pre-wrap">{result.feedback}</p>}</div>}
-  </form>;
 }
 
 function BankPagination({page,total,pageSize,setPage}:{page:number;total:number;pageSize:number;setPage:(page:number)=>void}){
