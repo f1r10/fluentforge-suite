@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthLayout, ErrorText, setTokens } from "@/components/app/common";
 import { teacherLogin } from "@/lib/auth.functions";
+import { subjectTeacherLogin } from "@/lib/subjects.functions";
 import { useI18n } from "@/lib/i18n";
 import { brandingQuery } from "@/routes/__root";
 
@@ -25,6 +26,7 @@ function TeacherLogin() {
   const { t } = useI18n();
   const { data: b } = useSuspenseQuery(brandingQuery);
   const navigate = useNavigate();
+  const [subjectMode, setSubjectMode] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -34,8 +36,8 @@ function TeacherLogin() {
     e.preventDefault();
     setBusy(true); setError("");
     try {
-      await setTokens(await teacherLogin({ data: { username, password } }));
-      navigate({ to: "/teacher" });
+      await setTokens(await (subjectMode ? subjectTeacherLogin({ data: { username, password } }) : teacherLogin({ data: { username, password } })));
+      navigate({ to: subjectMode ? "/subjects" : "/teacher" });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally { setBusy(false); }
@@ -43,6 +45,10 @@ function TeacherLogin() {
 
   return (
     <AuthLayout title={t("teacher_sign_in")}>
+      <div className="mb-4 grid grid-cols-2 gap-2">
+        <Button type="button" variant={subjectMode ? "outline" : "default"} onClick={() => { setSubjectMode(false); setError(""); }} disabled={busy}>{t("subject_owner_login")}</Button>
+        <Button type="button" variant={subjectMode ? "default" : "outline"} onClick={() => { setSubjectMode(true); setError(""); }} disabled={busy}>{t("subject_teacher_login")}</Button>
+      </div>
       <form onSubmit={submit} className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="u">{t("username")}</Label>
@@ -56,7 +62,7 @@ function TeacherLogin() {
         <Button type="submit" className="h-11 w-full" disabled={busy}>{b.teacher_login_button || t("sign_in")}</Button>
       </form>
       <div className="mt-6 flex justify-between text-sm text-muted-foreground">
-        <Link to="/recover" className="hover:underline">{t("forgot_password")}</Link>
+        {!subjectMode && <Link to="/recover" className="hover:underline">{t("forgot_password")}</Link>}
         <Link to="/" className="hover:underline">{t("student_sign_in")}</Link>
       </div>
     </AuthLayout>

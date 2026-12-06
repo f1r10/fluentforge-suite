@@ -44,6 +44,7 @@ export const Route = createFileRoute("/_authenticated/student")({
 
 const nav = [
   { to: "/student" as const, key: "dashboard", icon: Home },
+  { to: "/subjects" as const, key: "subject_portal", icon: BookOpen },
   { to: "/student/questions" as const, key: "browse_questions", icon: FileQuestion },
   { to: "/student/vocabulary" as const, key: "vocabulary", icon: BookType },
   { to: "/student/word-search" as const, key: "word_search", icon: Search },

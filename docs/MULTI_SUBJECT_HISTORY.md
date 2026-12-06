@@ -1,0 +1,22 @@
+# Subject workspaces — first implementation
+
+The default teacher account remains the platform owner. Subject teacher accounts use a separate login mode and never receive the existing globally privileged teacher role. Each subject workspace has one assigned teacher; an account may teach multiple workspaces. Students continue signing in with their existing access keys. Only the owner can enroll existing students in a subject workspace. Subject teachers see only their assigned workspace and roster; students see their own attempts and active questions for enrolled workspaces.
+
+## History / DIM
+
+- The owner creates a subject teacher, chooses History and creates a workspace with a programme year.
+- The teacher can publish immutable questions, archive them and inspect roster and recent attempts.
+- Azerbaijan history and world history are separate strands.
+- Single-choice and chronological ordering are automatically scored. Source-based written answers remain pending until a teacher reviews the rubric and assigns 0, 0.5 or 1 with feedback.
+- Student practice scores are not official DIM admission scores. The 2027 notice is at https://dim.gov.az/az/metbuat/xeberler/abituriyentlerin-nezerine-6 ; it describes source-based written tasks in the II and III groups.
+- No copyrighted DIM test bank or complete curriculum is shipped. Teachers supply questions and references; the module is not a full timed DIM mock exam.
+
+## Deployment and verification
+
+Apply the new migration via the existing `bun run migrate` workflow on a test database first. Use the existing teacher login screen and choose Subject teacher sign-in for restricted accounts. Open Subjects & teachers from the owner or student navigation. Existing English learning routes and data are unchanged.
+
+Run `bun run verify`, database acceptance, and the isolated UAT before using real student data. Specifically verify direct navigation to legacy teacher endpoints by restricted accounts, cross-workspace and cross-student requests, disabling a subject teacher, enrollment revocation, answer-key visibility, and preservation of old English data. No production migration is performed by this branch.
+
+## Known scope and follow-up
+
+This is an additive MVP, not a full multi-tenant conversion of existing English tables. Students still have legacy learning access according to existing rules. New history workspaces are isolated; legacy teacher privileges remain with the owner. The first UI limits question/attempt/roster lists to 200 rows each; add pagination and full analytics before large-scale rollout. Existing backup/export UI and Drizzle schema metadata do not yet incorporate the new tables; take a full PostgreSQL backup and do not rely on legacy backup exports for subject workspaces. English and Azerbaijani interface strings are provided; Russian and Turkish fall back to English for new controls. Future work: student onboarding per subject, teacher password recovery, programme import, exam builder with source clusters, rich map/image questions, analytics and full backup/restore integration.

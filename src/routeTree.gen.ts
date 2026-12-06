@@ -14,6 +14,7 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as RecoverRouteImport } from './routes/recover'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as TeacherLoginRouteImport } from './routes/teacher-login'
+import { Route as SubjectsRouteImport } from './routes/subjects'
 import { Route as AuthenticatedStudentRouteImport } from './routes/_authenticated/student'
 import { Route as AuthenticatedTeacherRouteImport } from './routes/_authenticated/teacher'
 import { Route as AuthenticatedTeacherIndexRouteImport } from './routes/_authenticated/teacher.index'
@@ -49,6 +50,11 @@ const SetupRoute = SetupRouteImport.update({
 const TeacherLoginRoute = TeacherLoginRouteImport.update({
   id: '/teacher-login',
   path: '/teacher-login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SubjectsRoute = SubjectsRouteImport.update({
+  id: '/subjects',
+  path: '/subjects',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedStudentRoute = AuthenticatedStudentRouteImport.update({
@@ -127,6 +133,7 @@ export interface FileRoutesByFullPath {
   '/recover': typeof RecoverRoute
   '/setup': typeof SetupRoute
   '/teacher-login': typeof TeacherLoginRoute
+  '/subjects': typeof SubjectsRoute
   '/student': typeof AuthenticatedStudentRoute
   '/teacher': typeof AuthenticatedTeacherRouteWithChildren
   '/teacher/catalogs': typeof AuthenticatedTeacherCatalogsRoute
@@ -145,6 +152,7 @@ export interface FileRoutesByTo {
   '/recover': typeof RecoverRoute
   '/setup': typeof SetupRoute
   '/teacher-login': typeof TeacherLoginRoute
+  '/subjects': typeof SubjectsRoute
   '/student': typeof AuthenticatedStudentRoute
   '/teacher/catalogs': typeof AuthenticatedTeacherCatalogsRoute
   '/teacher/exams': typeof AuthenticatedTeacherExamsRoute
@@ -164,6 +172,7 @@ export interface FileRoutesById {
   '/recover': typeof RecoverRoute
   '/setup': typeof SetupRoute
   '/teacher-login': typeof TeacherLoginRoute
+  '/subjects': typeof SubjectsRoute
   '/_authenticated/student': typeof AuthenticatedStudentRoute
   '/_authenticated/teacher': typeof AuthenticatedTeacherRouteWithChildren
   '/_authenticated/teacher/catalogs': typeof AuthenticatedTeacherCatalogsRoute
@@ -184,6 +193,7 @@ export interface FileRouteTypes {
     | '/recover'
     | '/setup'
     | '/teacher-login'
+    | '/subjects'
     | '/student'
     | '/teacher'
     | '/teacher/catalogs'
@@ -202,6 +212,7 @@ export interface FileRouteTypes {
     | '/recover'
     | '/setup'
     | '/teacher-login'
+    | '/subjects'
     | '/student'
     | '/teacher/catalogs'
     | '/teacher/exams'
@@ -220,6 +231,7 @@ export interface FileRouteTypes {
     | '/recover'
     | '/setup'
     | '/teacher-login'
+    | '/subjects'
     | '/_authenticated/student'
     | '/_authenticated/teacher'
     | '/_authenticated/teacher/catalogs'
@@ -240,6 +252,7 @@ export interface RootRouteChildren {
   RecoverRoute: typeof RecoverRoute
   SetupRoute: typeof SetupRoute
   TeacherLoginRoute: typeof TeacherLoginRoute
+  SubjectsRoute: typeof SubjectsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -277,6 +290,13 @@ declare module '@tanstack/react-router' {
       path: '/teacher-login'
       fullPath: '/teacher-login'
       preLoaderRoute: typeof TeacherLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/subjects': {
+      id: '/subjects'
+      path: '/subjects'
+      fullPath: '/subjects'
+      preLoaderRoute: typeof SubjectsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/student': {
@@ -415,6 +435,7 @@ const rootRouteChildren: RootRouteChildren = {
   RecoverRoute: RecoverRoute,
   SetupRoute: SetupRoute,
   TeacherLoginRoute: TeacherLoginRoute,
+  SubjectsRoute: SubjectsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
