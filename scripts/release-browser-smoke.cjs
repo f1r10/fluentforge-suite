@@ -315,6 +315,18 @@ async function gotoHydrated(page, path) {
     await historyPage.getByTestId("subject-nav-questions").click();
     await historyPage.getByText("Imported historical fixture?",{exact:true}).waitFor({timeout:20000});
     console.log("[ok] scoped processing-service CSV extraction, teacher review and publication");
+    await historyPage.getByTestId("subject-nav-sources").click();
+    await imports.locator('[name="topic"]').fill("PDF import");
+    await imports.locator('[name="source"]').setInputFiles({name:"history-native-test.pdf",mimeType:"application/pdf",buffer:minimalPdfBuffer()});
+    await imports.getByRole("button",{name:"Scan and extract questions",exact:true}).click();
+    await imports.getByTestId("subject-import-candidate").locator('[name="prompt"]').waitFor({timeout:120000});
+    await imports.getByTestId("subject-import-candidate").locator('[name="key"]').fill("A");
+    await imports.getByTestId("subject-import-candidate").getByRole("checkbox",{name:/I checked the source/}).check();
+    await imports.getByTestId("subject-import-candidate").getByRole("checkbox",{name:"Include in import",exact:true}).check();
+    await imports.getByRole("button",{name:"Publish selected questions (1)",exact:true}).click();
+    await imports.getByRole("button",{name:"Confirm publication (1)",exact:true}).click();
+    await imports.getByText("Questions published: 1 · Duplicates skipped: 0",{exact:true}).waitFor({timeout:30000});
+    console.log("[ok] native PDF extraction, missing key correction and scoped publication");
     await historyPage.getByTestId("subject-nav-library").click();
     const learningSection=historyPage.getByTestId("subject-learning");
     await learningSection.locator("summary").click();

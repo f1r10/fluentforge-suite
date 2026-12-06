@@ -90,10 +90,13 @@ def _process_document_import(job: dict) -> None:
 
     try:
         update_job(job["id"], progress=25)
+        profile = request.get("profile") or {}
         extraction = extract_document(
             temp_path,
             request["filename"],
             request.get("mime_type"),
+            force_ocr=profile.get("force_ocr") is True,
+            ocr_language=profile.get("ocr_language"),
         )
         update_job(
             job["id"],
@@ -101,7 +104,6 @@ def _process_document_import(job: dict) -> None:
             extraction_method=extraction.method,
         )
 
-        profile = request.get("profile") or {}
         items = detect_candidates(extraction, profile=profile)
         _apply_profile(items, profile)
 

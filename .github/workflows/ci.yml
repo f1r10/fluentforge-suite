@@ -54,6 +54,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install OCR language packs and test fonts
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-aze tesseract-ocr-eng tesseract-ocr-rus tesseract-ocr-tur fonts-dejavu-core
+
       - name: Install processing dependencies
         run: pip install -r requirements.txt
 

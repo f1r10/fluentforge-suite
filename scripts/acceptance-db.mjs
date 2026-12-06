@@ -1157,8 +1157,53 @@ END $platform$;`);
     pass("Platform subject provisioning and database-level teacher/student/content separation");
   }finally{await sql.unsafe("rollback");}
 }
+async function verifyScopedImportsAndMedia(){
+ await sql.unsafe("begin");
+ try{
+  await sql.unsafe(`DO $scoped_import$
+DECLARE
+ auth_a uuid:=gen_random_uuid(); auth_b uuid:=gen_random_uuid(); t_a uuid; t_b uuid; w_a uuid; w_b uuid;
+ media uuid; job uuid; foreign_job uuid; bad_job uuid; blocked boolean; result jsonb;
+ suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+ q jsonb:='{"strand":"az_history","topic":"Test","kind":"single","prompt":"Scoped import test?","options":["A","B"],"answer":0}'::jsonb;
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(auth_a,'imp-a-'||suffix,'A') RETURNING id INTO t_a;
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(auth_b,'imp-b-'||suffix,'B') RETURNING id INTO t_b;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(t_a,'history','A',2027) RETURNING id INTO w_a;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(t_b,'history','B',2027) RETURNING id INTO w_b;
+ INSERT INTO public.subject_media(workspace_id,title,original_filename,kind,mime_type,storage_path,size_bytes,status)
+ VALUES(w_b,'Private map','map.png','image','image/png','subject-media/'||w_b||'/'||gen_random_uuid()||'.png',100,'ready') RETURNING id INTO media;
+ blocked:=false;
+ BEGIN INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,media_id) VALUES(w_a,'az_history','Test','single','Cross-workspace map','["A","B"]'::jsonb,'0'::jsonb,media);
+ EXCEPTION WHEN check_violation OR foreign_key_violation THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign media accepted'; END IF;
+ INSERT INTO public.subject_import_jobs(workspace_id,original_filename,storage_path,size_bytes,strand,topic,status)
+ VALUES(w_a,'q.pdf','subject-imports/'||w_a||'/'||gen_random_uuid()||'.pdf',100,'az_history','Test','review') RETURNING id INTO job;
+ INSERT INTO public.subject_import_jobs(workspace_id,original_filename,storage_path,size_bytes,strand,topic,status)
+ VALUES(w_b,'q.pdf','subject-imports/'||w_b||'/'||gen_random_uuid()||'.pdf',100,'az_history','Test','review') RETURNING id INTO foreign_job;
+ blocked:=false;
+ BEGIN PERFORM public.commit_subject_import(w_b,foreign_job,auth_a,0,jsonb_build_array(q));
+ EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign import accepted'; END IF;
+ result:=public.commit_subject_import(w_a,job,auth_a,0,jsonb_build_array(q,q));
+ IF result->>'inserted'<>'1' OR result->>'duplicates'<>'1' THEN RAISE EXCEPTION 'Import deduplication failed: %',result; END IF;
+ result:=public.commit_subject_import(w_a,job,auth_a,0,jsonb_build_array(q));
+ IF result->>'inserted'<>'1' OR (SELECT count(*) FROM public.subject_questions WHERE workspace_id=w_a)<>1 THEN RAISE EXCEPTION 'Import retry not idempotent'; END IF;
+ INSERT INTO public.subject_import_jobs(workspace_id,original_filename,storage_path,size_bytes,strand,topic,status)
+ VALUES(w_a,'bad.pdf','subject-imports/'||w_a||'/'||gen_random_uuid()||'.pdf',100,'az_history','Test','review') RETURNING id INTO bad_job;
+ blocked:=false;
+ BEGIN PERFORM public.commit_subject_import(w_a,bad_job,auth_a,0,jsonb_build_array(q||'{"prompt":"Should roll back"}'::jsonb,q||jsonb_build_object('prompt','Invalid media','mediaId',media)));
+ EXCEPTION WHEN check_violation OR foreign_key_violation THEN blocked:=true; END;
+ IF NOT blocked OR EXISTS(SELECT 1 FROM public.subject_questions WHERE workspace_id=w_a AND prompt='Should roll back') OR NOT EXISTS(SELECT 1 FROM public.subject_import_jobs WHERE id=bad_job AND status='review') THEN
+   RAISE EXCEPTION 'Import batch was not atomic';
+ END IF;
+END $scoped_import$;`);
+  pass("Scoped import authorization, duplicate prevention, atomic rollback and cross-workspace media protection");
+ }finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifyScopedImportsAndMedia();
   await verifyPlatformSubjects();
   await verifySubjectStudentAccounts();
   await verifySubjectLearning();

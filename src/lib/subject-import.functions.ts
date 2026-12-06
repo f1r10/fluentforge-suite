@@ -8,13 +8,13 @@ const reviewInput=jobInput.extend({revision:z.number().int().min(0),drafts:z.arr
 const publicFields="id,original_filename,size_bytes,strand,topic,status,progress,extraction_method,error,created_at,revision,imported_count,duplicate_count";
 const bucket="sources";
 export const createSubjectImportUpload=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
-.inputValidator(d=>scope.extend({filename:z.string().trim().min(1).max(255).refine(validSubjectImportName),sizeBytes:z.number().int().min(1).max(MAX_SUBJECT_IMPORT_BYTES),strand:importStrand,topic:z.string().trim().min(1).max(150)}).parse(d))
+.inputValidator(d=>scope.extend({filename:z.string().trim().min(1).max(255).refine(validSubjectImportName),sizeBytes:z.number().int().min(1).max(MAX_SUBJECT_IMPORT_BYTES),strand:importStrand,topic:z.string().trim().min(1).max(150),forceOcr:z.boolean().default(false),ocrLanguage:z.enum(["aze","eng","aze+eng","aze+eng+rus+tur","rus","tur"]).default("aze+eng+rus+tur")}).parse(d))
 .handler(async({context,data})=>{
  const {scopedWorkspace}=await import("./subjects.server");const {db,workspace}=await scopedWorkspace(context,data.workspaceId,true);
  if((workspace.subject==="english")!==(data.strand==="english"))throw new Error("Wrong subject.");
  const ext=data.filename.split(".").at(-1)!.toLowerCase();
  const id=crypto.randomUUID();const path="subject-imports/"+workspace.id+"/"+id+"."+ext;
- const inserted=await db.from("subject_import_jobs").insert({id,workspace_id:workspace.id,original_filename:data.filename,storage_path:path,size_bytes:data.sizeBytes,strand:data.strand,topic:data.topic});
+ const inserted=await db.from("subject_import_jobs").insert({id,workspace_id:workspace.id,original_filename:data.filename,storage_path:path,size_bytes:data.sizeBytes,strand:data.strand,topic:data.topic,force_ocr:data.forceOcr,ocr_language:data.ocrLanguage});
  if(inserted.error)throw new Error(inserted.error.message);
  const signed=await db.storage.from(bucket).createSignedUploadUrl(path);
  if(signed.error||!signed.data){await db.from("subject_import_jobs").update({status:"failed",error:"Could not authorize upload"}).eq("id",id);throw new Error("Could not authorize upload.");}
@@ -41,7 +41,7 @@ export const startSubjectImport=createServerFn({method:"POST"}).middleware([requ
    const signed=await db.storage.from(bucket).createSignedUrl(j.storage_path,60*60);
    if(signed.error||!signed.data)throw new Error("Could not authorize document processing.");
    const {getProcessingService}=await import("./processing.service");
-   const result=await getProcessingService().submitDocumentImport({sourceFileId:j.id,sourceUrl:signed.data.signedUrl,filename:j.original_filename,mimeType:null,profile:{expected_content:"questions",learning_language:workspace.subject==="history"?"az":"en"},mode:"review"});
+   const result=await getProcessingService().submitDocumentImport({sourceFileId:j.id,sourceUrl:signed.data.signedUrl,filename:j.original_filename,mimeType:null,profile:{expected_content:"questions",learning_language:workspace.subject==="history"?"az":"en",force_ocr:j.force_ocr===true,ocr_language:j.ocr_language},mode:"review"});
    if(result.status==="not_implemented"||!result.jobId)throw new Error("Document processing service unavailable.");
    const saved=await db.from("subject_import_jobs").update({status:"queued",processor_job_id:result.jobId}).eq("workspace_id",workspace.id).eq("id",j.id);
    if(saved.error)throw new Error(saved.error.message);
@@ -59,9 +59,14 @@ export const syncSubjectImport=createServerFn({method:"POST"}).middleware([requi
 .inputValidator(d=>jobInput.parse(d))
 .handler(async({context,data})=>{
  const {scopedWorkspace}=await import("./subjects.server");const {db}=await scopedWorkspace(context,data.workspaceId,true);
- const find=()=>db.from("subject_import_jobs").select(publicFields+",processor_job_id,candidates,review").eq("workspace_id",data.workspaceId).eq("id",data.jobId).single();
+ const find=()=>db.from("subject_import_jobs").select(publicFields+",processor_job_id,candidates,review,expires_at").eq("workspace_id",data.workspaceId).eq("id",data.jobId).single();
  let r=await find();if(r.error||!r.data)throw new Error("Import unavailable.");
- let j=r.data as unknown as ImportJob&{processor_job_id:string|null;candidates:ImportCandidate[];review:ImportDraft[]|null};
+ let j=r.data as unknown as ImportJob&{processor_job_id:string|null;candidates:ImportCandidate[];review:ImportDraft[]|null;expires_at:string};
+ if(j.status==="starting"&&Date.parse(j.expires_at)<Date.now()){
+   const failed=await db.from("subject_import_jobs").update({status:"failed",error:"Import startup interrupted. Upload again."}).eq("workspace_id",data.workspaceId).eq("id",data.jobId).eq("status","starting");
+   if(failed.error)throw new Error(failed.error.message);
+   r=await find();if(r.error||!r.data)throw new Error("Import unavailable.");j=r.data as unknown as typeof j;
+ }
  if(["queued","processing"].includes(j.status)&&j.processor_job_id){
    const {getProcessingService}=await import("./processing.service");
    const result=await getProcessingService().getImportStatus(j.processor_job_id);
@@ -78,7 +83,7 @@ export const syncSubjectImport=createServerFn({method:"POST"}).middleware([requi
    r=await find();if(r.error||!r.data)throw new Error("Import unavailable.");
    j=r.data as unknown as typeof j;
  }
- const {processor_job_id:_,candidates,review,...job}=j;void _;
+ const {processor_job_id:_,candidates,review,expires_at:_expiry,...job}=j;void _;void _expiry;
  return {job,candidates,drafts:review??candidates.map(c=>c.draft)};
 });
 export const saveSubjectImportReview=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])

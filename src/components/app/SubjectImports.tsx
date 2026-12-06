@@ -24,7 +24,7 @@ export function SubjectImports({workspace,userId}:{workspace:Workspace;userId:st
   if(!(file instanceof File)||!file.size||file.size>MAX_SUBJECT_IMPORT_BYTES){setError(t("subject_import_file_limit"));return;}
   setUploading(true);
   try{
-   const session=await createSubjectImportUpload({data:{workspaceId:workspace.id,filename:file.name,sizeBytes:file.size,strand:workspace.subject==="english"?"english":String(f.get("strand"))==="world_history"?"world_history":"az_history",topic:String(f.get("topic")??"")}});
+   const session=await createSubjectImportUpload({data:{workspaceId:workspace.id,filename:file.name,sizeBytes:file.size,strand:workspace.subject==="english"?"english":String(f.get("strand"))==="world_history"?"world_history":"az_history",topic:String(f.get("topic")??""),forceOcr:f.get("forceOcr")==="on",ocrLanguage:String(f.get("ocrLanguage")??"aze+eng+rus+tur") as "aze"|"eng"|"aze+eng"|"aze+eng+rus+tur"|"rus"|"tur"}});
    const result=await supabase.storage.from(session.bucket).uploadToSignedUrl(session.path,session.token,file,{contentType:"application/octet-stream",upsert:false});
    if(result.error)throw new Error(result.error.message);
    await startSubjectImport({data:{workspaceId:workspace.id,jobId:session.jobId}});
@@ -37,6 +37,8 @@ export function SubjectImports({workspace,userId}:{workspace:Workspace;userId:st
     <label className="grid gap-1 text-sm">{t("subject_import_file")}<Input type="file" name="source" required accept={SUBJECT_IMPORT_EXTENSIONS.map(e=>"."+e).join(",")}/></label>
     <label className="grid gap-1 text-sm">{t("subject_topic")}<Input name="topic" required maxLength={150}/></label>
     {workspace.subject==="history"&&<label className="grid gap-1 text-sm">{t("subject_history")}<select className={field} name="strand"><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></select></label>}
+    <label className="grid gap-1 text-sm">{t("subject_import_ocr_language")}<select name="ocrLanguage" className={field} defaultValue={workspace.subject==="history"?"aze+eng":"eng"}><option value="aze">Azərbaycan dili</option><option value="aze+eng">Azərbaycan dili + English</option><option value="eng">English</option><option value="rus">Русский</option><option value="tur">Türkçe</option><option value="aze+eng+rus+tur">{t("subject_import_ocr_multi")}</option></select></label>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="forceOcr"/>{t("subject_import_force_ocr")}</label>
     <Button className="self-end" disabled={uploading}>{t(uploading?"uploading":"subject_import_start")}</Button>
    </form>{error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
   </div>
