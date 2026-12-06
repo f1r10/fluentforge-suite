@@ -965,8 +965,75 @@ END $exam_test$;`);
   } finally { await sql.unsafe("rollback"); }
 }
 
+async function verifySubjectLearning() {
+  await sql.unsafe("begin");
+  try {
+    await sql.unsafe(`DO $learning_test$
+DECLARE
+  t uuid;
+  w uuid;
+  other_workspace uuid;
+  s uuid;
+  other_student uuid;
+  q uuid;
+  protected_q uuid;
+  pending_q uuid;
+  lesson uuid;
+  blocked boolean;
+  counts record;
+  suffix text := substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(gen_random_uuid(),'learning-t-'||suffix,'Teacher') RETURNING id INTO t;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES('history','Learning',t,2027) RETURNING id INTO w;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES('history','Other',t,2027) RETURNING id INTO other_workspace;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES('Learning','A','learning-a-'||suffix,'active','az') RETURNING id INTO s;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES('Learning','B','learning-b-'||suffix,'active','az') RETURNING id INTO other_student;
+  INSERT INTO public.subject_enrollments(workspace_id,student_id) VALUES(w,s),(other_workspace,other_student);
+  INSERT INTO public.subject_lessons(workspace_id,strand,topic,title,body,timeline)
+  VALUES(w,'az_history','Chronology','Lesson','Theory','[{"date":"1918","event":"Fixture"}]'::jsonb) RETURNING id INTO lesson;
+  PERFORM public.complete_subject_lesson(w,lesson,s);
+  PERFORM public.complete_subject_lesson(w,lesson,s);
+  IF (SELECT count(*) FROM public.subject_lesson_completion WHERE lesson_id=lesson)<>1 THEN RAISE EXCEPTION 'Duplicate lesson completion'; END IF;
+  blocked:=false;
+  BEGIN PERFORM public.complete_subject_lesson(other_workspace,lesson,other_student);
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Cross-workspace lesson completed'; END IF;
+  blocked:=false;
+  BEGIN UPDATE public.subject_lessons SET body='Tampered' WHERE id=lesson;
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Published lesson mutable'; END IF;
+
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key)
+  VALUES(w,'az_history','Chronology','single','Practice','["A","B"]'::jsonb,'0'::jsonb) RETURNING id INTO q;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only)
+  VALUES(w,'az_history','Chronology','single','Protected','["A","B"]'::jsonb,'0'::jsonb,true) RETURNING id INTO protected_q;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,source_text,options,answer_key)
+  VALUES(w,'az_history','Chronology','source_written','Written','Source','[]'::jsonb,'"Rubric"'::jsonb) RETURNING id INTO pending_q;
+  INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score,created_at)
+  VALUES(w,q,s,'0'::jsonb,1,now()-interval '2 minutes'),(w,q,s,'1'::jsonb,0,now()-interval '1 minute');
+  INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score)
+  VALUES(w,pending_q,s,'"Pending response"'::jsonb,null);
+  SELECT * INTO counts FROM public.subject_topic_progress(w,s) WHERE topic='Chronology';
+  IF counts.question_count<>2 OR counts.graded_count<>1 OR counts.mean_score IS DISTINCT FROM 0::numeric THEN
+    RAISE EXCEPTION 'Topic progress counted duplicate, pending or protected question incorrectly';
+  END IF;
+  SELECT * INTO counts FROM public.subject_topic_progress(w,other_student) WHERE topic='Chronology';
+  IF counts.graded_count<>0 OR counts.mean_score IS NOT NULL THEN RAISE EXCEPTION 'Cross-student progress leaked'; END IF;
+  UPDATE public.subject_enrollments SET active=false WHERE workspace_id=w AND student_id=s;
+  blocked:=false;
+  BEGIN PERFORM public.complete_subject_lesson(w,lesson,s);
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Revoked student completed lesson'; END IF;
+  SELECT * INTO counts FROM public.subject_topic_progress(w,null) WHERE topic='Chronology';
+  IF counts.graded_count<>0 THEN RAISE EXCEPTION 'Inactive enrollment counted in mastery'; END IF;
+END $learning_test$;`);
+    pass("Subject lesson completion, immutable content and latest-answer mastery");
+  } finally { await sql.unsafe("rollback"); }
+}
+
 try {
   await verifySchemaSecurity();
+  await verifySubjectLearning();
   await verifySubjectExams();
   await verifySubjectIsolation();
   await verifyIdempotentEventRestore();

@@ -30,3 +30,5 @@ A database acceptance fixture now exercises cross-student saves, protected quest
 ## Learning phase
 
 Teachers can publish topic-based notes, references and chronological timelines in both history strands; students can filter and mark lessons as complete. Published lessons are immutable and can be archived. Topic analytics aggregate the latest graded practice response per student and question, excluding pending answers, inactive memberships, and exam-only items. Scores under 60% are flagged for revision; this threshold is a local learning heuristic, not a DIM grading rule. Teacher content is not a complete official programme import. Refer to the September 10, 2026 DIM notice, including the guidance on grades 6 and 7 textbook editions. The current list limits are 500 lessons and 1,000 completion rows; the analytics SQL is not restricted to those UI list limits.
+
+Additional database and browser acceptance fixtures cover lesson completion idempotency, cross-workspace access, immutable lessons and topic mastery recalculation when a learner corrects a mistake.

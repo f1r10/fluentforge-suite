@@ -218,7 +218,7 @@ function StudentQuestion({ workspace, question, run, busy }: { workspace: Worksp
     const answer = question.kind === "single" ? (raw === "" ? -1 : Number(raw)) : question.kind === "chronology" ? parseOrder(raw) : question.kind === "multi_select" ? f.getAll("answer").map(Number) : raw;
     await run(async () => { const response = await submitSubjectAnswer({ data: { workspaceId: workspace.id, questionId: question.id, answer } }); setResult(response); return response; });
   }
-  return <form onSubmit={submit} className="space-y-4 rounded-lg border bg-background p-4">
+  return <form data-testid="subject-practice-question" onSubmit={submit} className="space-y-4 rounded-lg border bg-background p-4">
     <p className="text-xs text-muted-foreground">{question.topic} · {t("subject_" + question.kind)}</p>
     {question.source_text && <blockquote className="whitespace-pre-wrap rounded-md border-l-4 border-primary bg-muted p-4 text-sm">{question.source_text}{question.source_reference && <footer className="mt-2 text-xs text-muted-foreground">{question.source_reference}</footer>}</blockquote>}
     <p className="whitespace-pre-wrap font-semibold">{question.prompt}</p>

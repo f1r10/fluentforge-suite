@@ -239,6 +239,15 @@ async function gotoHydrated(page, path) {
       await historyPage.waitForFunction(()=>document.querySelector('[data-testid="subject-question-form"] [name="prompt"]')?.value==="");
     }
     await addHistoryQuestion("History practice fixture",false);
+    const learningSection=historyPage.getByTestId("subject-learning");
+    await learningSection.locator("summary").click();
+    const lessonForm=learningSection.locator("form");
+    await lessonForm.locator('[name="topic"]').fill("Chronology");
+    await lessonForm.locator('[name="title"]').fill("History release lesson");
+    await lessonForm.locator('[name="body"]').fill("Original lesson content for browser acceptance.");
+    await lessonForm.locator('[name="timeline"]').fill("1918 | Timeline fixture");
+    await lessonForm.getByRole("button",{name:"Publish lesson",exact:true}).click();
+    await learningSection.getByRole("button",{name:/History release lesson/}).waitFor({timeout:20000});
     await addHistoryQuestion("Protected history test fixture",true);
     await addHistoryQuestion("Protected history written fixture",true,true);
     const examSection=historyPage.getByTestId("subject-exams");
@@ -261,6 +270,20 @@ async function gotoHydrated(page, path) {
     await gotoHydrated(historyStudentPage,"/subjects");
     await historyStudentPage.getByText("History practice fixture",{exact:true}).first().waitFor({timeout:20000});
     assert(await historyStudentPage.getByText("Protected history test fixture",{exact:true}).count()===0,"Protected exam question leaked into practice");
+    const practice=historyStudentPage.getByTestId("subject-practice-question");
+    await practice.getByRole("radio",{name:"1920",exact:true}).check();
+    await practice.getByRole("button",{name:"Submit answer",exact:true}).click();
+    const learning=historyStudentPage.getByTestId("subject-learning");
+    await learning.getByText("Revision recommended (below 60%)",{exact:true}).waitFor({timeout:20000});
+    await practice.getByRole("radio",{name:"1918",exact:true}).check();
+    await practice.getByRole("button",{name:"Submit answer",exact:true}).click();
+    await learning.getByRole("progressbar",{name:"Chronology",exact:true}).waitFor({timeout:20000});
+    await historyStudentPage.waitForFunction(()=>document.querySelector('[data-testid="subject-learning"] [role="progressbar"][aria-label="Chronology"]')?.getAttribute("aria-valuenow")==="100");
+    await learning.getByRole("button",{name:/History release lesson/}).click();
+    await learning.getByText("Timeline fixture",{exact:true}).waitFor({timeout:20000});
+    await learning.getByRole("button",{name:"Mark lesson complete",exact:true}).click();
+    await learning.getByRole("button",{name:"Marked complete",exact:true}).waitFor({timeout:20000});
+    console.log("[ok] history lesson, timeline, completion and latest-answer topic mastery");
     const studentExams=historyStudentPage.getByTestId("subject-exams");
     await studentExams.getByRole("button",{name:"Start exam",exact:true}).click();
     const taking=historyStudentPage.getByTestId("subject-exam-session");
