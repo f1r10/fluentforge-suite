@@ -305,8 +305,11 @@ async function gotoHydrated(page, path) {
     await groups.locator('[name="name"]').fill("History release group");
     await groups.getByRole("button",{name:"Create group",exact:true}).click();
     await groups.getByRole("heading",{name:"History release group",exact:true}).first().waitFor({timeout:20000});
-    await groups.getByRole("button",{name:"Add student",exact:true}).first().click();
+    // Select the exact learner that will subsequently sign in, not a random first roster row.
+    const memberRow=groups.getByText("History Only @release.history.student",{exact:true}).locator("..");
+    await memberRow.getByRole("button",{name:"Add student",exact:true}).click();
     await groups.getByText("Group members (1)",{exact:true}).waitFor({timeout:20000});
+    await groups.getByText("History Only @release.history.student",{exact:true}).locator("..").filter({has:groups.getByRole("button",{name:"Remove",exact:true})}).waitFor({timeout:20000});
     console.log("[ok] scoped taxonomy and student group membership");
     await historyPage.getByTestId("subject-nav-media").click();
     const scopedMedia=historyPage.getByTestId("subject-media-library");
