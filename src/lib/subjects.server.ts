@@ -1,9 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { adminClient } from "./security.server";
-import type { SubjectTeacher, Workspace } from "./subjects";
-
-export type SubjectActor = { role: "owner" } | { role: "teacher"; teacherId: string } | { role: "student"; studentId: string };
+import { canAccessSubjectWorkspace, type SubjectActor, type SubjectTeacher, type Workspace } from "./subjects";
 type AuthContext = { userId: string; supabase: SupabaseClient<Database> };
 
 // The adapter stays compatible with both existing PostgREST runtimes.
@@ -41,11 +39,13 @@ export async function scopedWorkspace(context: AuthContext, id: string, write = 
   const row = await db.from("subject_workspaces").select("*").eq("id", id).maybeSingle();
   if (row.error || !row.data) throw new Error("Workspace unavailable.");
   const workspace = row.data as Workspace;
-  if (actor.role === "teacher" && workspace.teacher_id !== actor.teacherId) throw new Error("Forbidden");
+  let activeEnrollment = false;
   if (actor.role === "student") {
     const member = await db.from("subject_enrollments").select("student_id").eq("workspace_id", id).eq("student_id", actor.studentId).eq("active", true).maybeSingle();
-    if (member.error || !member.data) throw new Error("Forbidden");
+    if (member.error) throw new Error("Authorization unavailable.");
+    activeEnrollment = !!member.data;
   }
+  if (!canAccessSubjectWorkspace(actor, workspace, activeEnrollment, write)) throw new Error("Forbidden");
   return { db, actor, workspace };
 }
 

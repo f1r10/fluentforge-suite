@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gradeSubjectAnswer, subjectQuestionSchema, type TeacherQuestion } from "@/lib/subjects";
+import { gradeSubjectAnswer, subjectQuestionSchema, canAccessSubjectWorkspace, type TeacherQuestion, type Workspace } from "@/lib/subjects";
 
 const question: TeacherQuestion = { id: "q", workspace_id: "w", strand: "az_history", topic: "Chronology", kind: "single", prompt: "?", source_text: "", source_reference: "", options: ["A", "B", "C"], active: true, answer_key: 1, explanation: "" };
 describe("subject questions", () => {
@@ -24,5 +24,17 @@ describe("subject questions", () => {
     expect(subjectQuestionSchema.safeParse({ ...base, kind: "single", answer: 2 }).success).toBe(false);
     expect(subjectQuestionSchema.safeParse({ ...base, kind: "chronology", answer: [1, 1] }).success).toBe(false);
     expect(subjectQuestionSchema.safeParse({ ...base, kind: "source_written", options: [], answer: "rubric" }).success).toBe(false);
+  });
+});
+
+describe("subject workspace authorization", () => {
+  const workspace: Workspace = { id: "history-a", subject: "history", title: "History", curriculum_year: 2027, teacher_id: "teacher-a" };
+  it("isolates teachers and never lets student membership grant write privileges", () => {
+    expect(canAccessSubjectWorkspace({ role: "owner" }, workspace, false, true)).toBe(true);
+    expect(canAccessSubjectWorkspace({ role: "teacher", teacherId: "teacher-a" }, workspace, false, true)).toBe(true);
+    expect(canAccessSubjectWorkspace({ role: "teacher", teacherId: "teacher-b" }, workspace, true, false)).toBe(false);
+    expect(canAccessSubjectWorkspace({ role: "student", studentId: "student-a" }, workspace, true, false)).toBe(true);
+    expect(canAccessSubjectWorkspace({ role: "student", studentId: "student-a" }, workspace, true, true)).toBe(false);
+    expect(canAccessSubjectWorkspace({ role: "student", studentId: "student-a" }, workspace, false, false)).toBe(false);
   });
 });

@@ -58,6 +58,11 @@ async function verifySchemaSecurity() {
     "lesson_revisions",
     "lesson_step_progress",
     "backup_event_restore_batches",
+    "subject_teachers",
+    "subject_workspaces",
+    "subject_enrollments",
+    "subject_questions",
+    "subject_attempts",
   ];
   const rlsRows = await sql`
     select c.relname as table_name, c.relrowsecurity as enabled
@@ -806,8 +811,73 @@ END $test$;`);
   }
 }
 
+async function verifySubjectIsolation() {
+  const subjectTables = ["subject_teachers", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts"];
+  const privileges = await sql`
+    select table_name,
+      has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,
+      has_table_privilege('anon', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as anon_access,
+      has_table_privilege('service_role', 'public.' || table_name, 'SELECT') as service_read
+    from unnest(${sql.array(subjectTables)}::text[]) as t(table_name)
+  `;
+  if (privileges.some((row) => row.authenticated_access || row.anon_access || !row.service_read)) {
+    fail("Subject tables must be accessible only to the service role.");
+  } else {
+    pass("Subject tables deny direct student/teacher/anonymous access");
+  }
+
+  await sql.unsafe("begin");
+  try {
+    await sql.unsafe(`DO $subject_test$
+DECLARE
+  t1 uuid;
+  t2 uuid;
+  w1 uuid;
+  w2 uuid;
+  s uuid;
+  q uuid;
+  a uuid;
+  blocked boolean;
+  suffix text := substring(replace(gen_random_uuid()::text, '-', '') from 1 for 12);
+BEGIN
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES (gen_random_uuid(),'subject-a-'||suffix,'A') RETURNING id INTO t1;
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES (gen_random_uuid(),'subject-b-'||suffix,'B') RETURNING id INTO t2;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES ('history','A',t1,2027) RETURNING id INTO w1;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES ('history','B',t2,2027) RETURNING id INTO w2;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES ('Subject','Test','subject-test-'||suffix,'active','az') RETURNING id INTO s;
+  INSERT INTO public.subject_enrollments(workspace_id,student_id) VALUES (w1,s),(w2,s);
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key)
+    VALUES (w1,'az_history','Test','single','Test','["A","B"]'::jsonb,'0'::jsonb) RETURNING id INTO q;
+  blocked := false;
+  BEGIN
+    INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES (w2,q,s,'0'::jsonb,1);
+  EXCEPTION WHEN check_violation OR foreign_key_violation THEN blocked := true;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Cross-workspace answer accepted'; END IF;
+  INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES (w1,q,s,'0'::jsonb,1) RETURNING id INTO a;
+  blocked := false;
+  BEGIN UPDATE public.subject_questions SET prompt='Tampered' WHERE id=q;
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Published question mutable'; END IF;
+  blocked := false;
+  BEGIN UPDATE public.subject_attempts SET score=0 WHERE id=a;
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Graded attempt mutable'; END IF;
+  UPDATE public.subject_enrollments SET active=false WHERE workspace_id=w1 AND student_id=s;
+  blocked := false;
+  BEGIN INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES (w1,q,s,'0'::jsonb,1);
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Revoked enrollment accepted'; END IF;
+END $subject_test$;`);
+    pass("Subject isolation, enrollment revocation and assessment immutability");
+  } finally {
+    await sql.unsafe("rollback");
+  }
+}
+
 try {
   await verifySchemaSecurity();
+  await verifySubjectIsolation();
   await verifyIdempotentEventRestore();
   await verifyLessonRestoreRpc();
   await verifyPerformance();

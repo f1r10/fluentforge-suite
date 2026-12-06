@@ -58,3 +58,11 @@ export function gradeSubjectAnswer(question: TeacherQuestion, answer: Answer): n
   const key = question.answer_key;
   return Array.isArray(key) && answer.every((x, i) => x === key[i]) ? 1 : 0;
 }
+
+export type SubjectActor = { role: "owner" } | { role: "teacher"; teacherId: string } | { role: "student"; studentId: string };
+
+export function canAccessSubjectWorkspace(actor: SubjectActor, workspace: Workspace, activeEnrollment: boolean, write: boolean): boolean {
+  if (actor.role === "owner") return true;
+  if (actor.role === "teacher") return actor.teacherId === workspace.teacher_id;
+  return !write && activeEnrollment;
+}
