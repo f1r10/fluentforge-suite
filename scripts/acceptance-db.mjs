@@ -132,7 +132,10 @@ async function verifySchemaSecurity() {
     "subject_send_message",
     "subject_notification_visible",
     "subject_notification_page",
-    "subject_communication_actor",
+    "subject_analytics",
+    "subject_monitor_page",
+    "subject_restore_content",
+    "subject_trash_page",
   ];
   const functionRows = await sql`
     select
@@ -848,7 +851,7 @@ END $test$;`);
 }
 
 async function verifySubjectIsolation() {
-  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_topics", "subject_groups", "subject_group_members", "subject_catalogs", "subject_catalog_items", "subject_catalog_students", "subject_catalog_groups", "subject_threads", "subject_messages", "subject_notifications", "subject_notification_reads", "subject_audit", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
+  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_topics", "subject_groups", "subject_group_members", "subject_catalogs", "subject_catalog_items", "subject_catalog_students", "subject_catalog_groups", "subject_threads", "subject_messages", "subject_notifications", "subject_notification_reads", "subject_audit", "subject_restore_records", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
   const privileges = await sql`
     select table_name,
       has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,
