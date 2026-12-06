@@ -129,7 +129,7 @@ begin
  insert into public.subject_audit(workspace_id,entity_type,entity_id,action) values(new.id,'subject_workspaces',new.id::text,'update');
  return new;
 end;
-$;
+$$;
 create trigger subject_workspace_audit after update on public.subject_workspaces for each row execute function public.subject_record_workspace_change();
 revoke execute on function public.subject_record_workspace_change(),public.subject_analytics(uuid,uuid,uuid,integer,integer,integer),public.subject_monitor_page(uuid,text,integer,integer),public.subject_restore_content(uuid,uuid,text,uuid),public.subject_trash_page(uuid,text,integer,integer) from public,anon,authenticated;
 grant execute on function public.subject_analytics(uuid,uuid,uuid,integer,integer,integer),public.subject_monitor_page(uuid,text,integer,integer),public.subject_restore_content(uuid,uuid,text,uuid),public.subject_trash_page(uuid,text,integer,integer) to service_role;

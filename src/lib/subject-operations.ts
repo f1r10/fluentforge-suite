@@ -9,7 +9,9 @@ export type AuditRow={id:number;entity_type:string;entity_id:string;action:strin
 export function csvCell(value:unknown){
  let text=value==null?"":typeof value==="object"?JSON.stringify(value):String(value);
  // Prevent spreadsheet formula injection, including leading control characters.
- if(/^[\s\u0000-\u001f]*[=+\-@]/.test(text))text="'"+text;
+ let index=0;
+ while(index<text.length&&(text.charCodeAt(index)<=32||/\s/.test(text[index]!)))index++;
+ if("=+-@".includes(text[index]??"\uFFFF"))text="'"+text;
  return '"'+text.replaceAll('"','""')+'"';
 }
 export function csvRows(headers:string[],rows:unknown[][]){return "\uFEFF"+[headers,...rows].map(r=>r.map(csvCell).join(",")).join("\r\n");}
