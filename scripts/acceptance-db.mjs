@@ -1357,8 +1357,23 @@ BEGIN
  IF NOT blocked THEN RAISE EXCEPTION 'Foreign teacher snapshot accepted';END IF;
 END $backup_test$;`);pass("Scoped backup isolation, missing content recovery and idempotence");}finally{await sql.unsafe("rollback");}
 }
+async function verifyScopedLegacyFence(){
+ await sql.unsafe("begin");
+ try{
+ const [teacher]=await sql`insert into public.subject_teachers(auth_user_id,username,display_name) values(gen_random_uuid(),'fence-'||substring(replace(gen_random_uuid()::text,'-','') from 1 for 12),'Fence') returning auth_user_id`;
+ const [legacy]=await sql`insert into public.questions(question_type,prompt,context_kind,status) values('single_choice','Legacy fence fixture','none','active') returning id`;
+ await sql`select set_config('request.jwt.claim.sub',${teacher.auth_user_id},true),set_config('request.jwt.claims',${JSON.stringify({sub:teacher.auth_user_id,role:'authenticated'})},true)`;
+ await sql.unsafe("set local role authenticated");
+ const [identity]=await sql`select public.is_scoped_identity() as scoped`;
+ const rows=await sql`select id from public.questions where id=${legacy.id}`;
+ if(!identity.scoped||rows.length)throw new Error("Restricted identity could access legacy question data.");
+ await sql.unsafe("reset role");
+ pass("Direct legacy PostgREST/RLS access fenced for scoped identities");
+ }finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifyScopedLegacyFence();
   await verifyScopedBackup();
   await verifyScopedOperations();
   await verifyScopedCommunication();
