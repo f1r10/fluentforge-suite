@@ -124,7 +124,7 @@ begin
  return answer;
 end;
 $$;
-create function public.subject_record_workspace_change() returns trigger language plpgsql security definer set search_path='' as $
+create function public.subject_record_workspace_change() returns trigger language plpgsql security definer set search_path='' as $$
 begin
  insert into public.subject_audit(workspace_id,entity_type,entity_id,action) values(new.id,'subject_workspaces',new.id::text,'update');
  return new;
