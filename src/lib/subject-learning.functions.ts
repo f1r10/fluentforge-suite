@@ -25,7 +25,7 @@ export const publishSubjectLesson=createServerFn({method:"POST"}).middleware([re
   .handler(async({context,data})=>{
     const {scopedWorkspace}=await import("./subjects.server");
     const {db}=await scopedWorkspace(context,data.workspaceId,true);
-    const r=await db.from("subject_lessons").insert({workspace_id:data.workspaceId,strand:data.strand,topic:data.topic,title:data.title,body:data.body,reference:data.reference,position:data.position,timeline:data.timeline});
+    const r=await db.from("subject_lessons").insert({workspace_id:data.workspaceId,strand:data.strand,topic:data.topic,title:data.title,body:data.body,reference:data.reference,position:data.position,timeline:data.timeline,material_kind:data.materialKind});
     if(r.error)throw new Error(r.error.message);
     return {ok:true};
   });

@@ -130,7 +130,7 @@ export const teacherLogin = createServerFn({ method: "POST" })
 
 export const studentLogin = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ key: z.string().trim().min(10).max(200) }).parse(d))
-  .handler(async ({ data }): Promise<Tokens & { subjectOnly: boolean }> => {
+  .handler(async ({ data }): Promise<Tokens & { subjectOnly: boolean; subject?: "english" | "history" }> => {
     const { adminClient, sha256, checkRateLimit, recordAttempt, mintSession, decodeJwt } = await import("./security.server");
     const admin = await adminClient();
     const ip = clientIp();
@@ -159,7 +159,15 @@ export const studentLogin = createServerFn({ method: "POST" })
     await admin.from("students").update({ last_active_at: new Date().toISOString() }).eq("id", st.id);
     await admin.from("activity_events").insert({ student_id: st.id, event_type: "login", details: { user_agent: userAgent() } as never });
     await recordAttempt(admin, "student", username, ip, true);
-    return { access_token: session.access_token, refresh_token: session.refresh_token, subjectOnly: st.subject_only === true };
+    let subject: "english" | "history" | undefined;
+    if(st.subject_only){
+      const {subjectDb}=await import("./subjects.server");
+      const membership=await (await subjectDb()).from("subject_enrollments").select("subject_workspaces(subject)").eq("student_id",st.id).limit(1).maybeSingle();
+      const w=membership.data?.subject_workspaces as unknown as {subject?:string}|null;
+      if(membership.error)throw new Error("Could not resolve student subject.");
+      subject=w?.subject==="english"?"english":"history";
+    }
+    return { access_token: session.access_token, refresh_token: session.refresh_token, subjectOnly: st.subject_only === true, subject };
   });
 
 export const recoverTeacher = createServerFn({ method: "POST" })

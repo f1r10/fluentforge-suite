@@ -9,7 +9,7 @@ import { getSubjectLearning,publishSubjectLesson,archiveSubjectLesson,completeSu
 import { parseTimeline,rankTopicProgress } from "@/lib/subject-learning";
 
 const field="w-full rounded-md border border-input bg-background p-2 text-sm";
-export function SubjectLearning({workspaceId,userId,teacher}:{workspaceId:string;userId:string;teacher:boolean}){
+export function SubjectLearning({workspaceId,userId,teacher,subject,materialKind="library"}:{workspaceId:string;userId:string;teacher:boolean;subject:"history"|"english";materialKind?:"library"|"reading"|"listening"|"vocabulary"}){
   const {t}=useI18n();
   const qc=useQueryClient();
   const key=["subject-learning",userId,workspaceId];
@@ -22,38 +22,38 @@ export function SubjectLearning({workspaceId,userId,teacher}:{workspaceId:string
     e.preventDefault();const form=e.currentTarget;const f=new FormData(form);
     const str=(name:string)=>String(f.get(name)??"");
     try{
-      await action.mutateAsync(()=>publishSubjectLesson({data:{workspaceId,strand:str("strand")==="world_history"?"world_history":"az_history",topic:str("topic"),title:str("title"),body:str("body"),reference:str("reference"),position:Number(str("position")),timeline:parseTimeline(str("timeline"))}}));
+      await action.mutateAsync(()=>publishSubjectLesson({data:{workspaceId,strand:subject==="english"?"english":str("strand")==="world_history"?"world_history":"az_history",materialKind,topic:str("topic"),title:str("title"),body:str("body"),reference:str("reference"),position:Number(str("position")),timeline:subject==="history"?parseTimeline(str("timeline")):[]}}));
       form.reset();
     }catch{/* mutation renders the error */}
   }
-  const visible=(query.data?.lessons??[]).filter(l=>(!strand||l.strand===strand)&&(!filter||(l.title+" "+l.topic).toLocaleLowerCase("az").includes(filter.toLocaleLowerCase("az"))));
+  const visible=(query.data?.lessons??[]).filter(l=>l.material_kind===materialKind&&(!strand||l.strand===strand)&&(!filter||(l.title+" "+l.topic).toLocaleLowerCase("az").includes(filter.toLocaleLowerCase("az"))));
   const progress=rankTopicProgress(query.data?.progress??[]);
   return <section data-testid="subject-learning" className="space-y-5 rounded-xl border bg-card p-4 md:p-6">
-    <h2 className="flex items-center gap-2 text-xl font-semibold"><BookOpen className="h-5 w-5"/>{t("subject_learning")}</h2>
-    <p className="text-sm text-muted-foreground">{t("subject_learning_hint")}</p>
+    <h2 className="flex items-center gap-2 text-xl font-semibold"><BookOpen className="h-5 w-5"/>{t(materialKind==="library"?"library":materialKind==="reading"?"readings":materialKind==="listening"?"listenings":"vocabulary")}</h2>
+    <p className="text-sm text-muted-foreground">{t(subject==="history"?"subject_learning_hint":"subject_english_material_hint")}</p>
     {query.isPending&&<p role="status">{t("loading")}</p>}
     {query.error&&<p role="alert" className="text-destructive">{query.error.message}</p>}
     {action.error&&<p role="alert" className="text-destructive">{action.error.message}</p>}
     {teacher&&<details className="rounded-lg border p-4"><summary className="cursor-pointer font-semibold">{t("subject_lesson_create")}</summary><form className="mt-4 grid gap-3" onSubmit={publish}>
       <div className="grid gap-3 md:grid-cols-3">
-        <label className="grid gap-1 text-sm">{t("subject_history")}<select name="strand" className={field}><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></select></label>
+        <label className="grid gap-1 text-sm">{t("subject_"+subject)}<select name="strand" className={field}>{subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select></label>
         <label className="grid gap-1 text-sm">{t("subject_topic")}<Input name="topic" required maxLength={150}/></label>
         <label className="grid gap-1 text-sm">{t("subject_lesson_position")}<Input name="position" type="number" defaultValue={0} min={0} max={100000}/></label>
       </div>
       <label className="grid gap-1 text-sm">{t("subject_lesson_title")}<Input name="title" required maxLength={150}/></label>
       <label className="grid gap-1 text-sm">{t("subject_lesson_body")}<Textarea name="body" rows={8} required maxLength={20000}/></label>
       <label className="grid gap-1 text-sm">{t("subject_reference")}<Input name="reference" maxLength={1000}/></label>
-      <label className="grid gap-1 text-sm">{t("subject_timeline_hint")}<Textarea name="timeline" rows={5} maxLength={58000} placeholder="1918 | …"/></label>
+      {subject==="history"&&<label className="grid gap-1 text-sm">{t("subject_timeline_hint")}<Textarea name="timeline" rows={5} maxLength={58000} placeholder="1918 | …"/></label>}
       <Button disabled={action.isPending}>{t("subject_lesson_create")}</Button>
     </form></details>}
-    <div className="grid gap-2 sm:grid-cols-2"><select aria-label={t("subject_history")} className={field} value={strand} onChange={e=>setStrand(e.target.value)}><option value="">{t("subject_all")}</option><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></select><Input aria-label={t("subject_filter")} placeholder={t("subject_filter")} value={filter} onChange={e=>setFilter(e.target.value)}/></div>
+    <div className="grid gap-2 sm:grid-cols-2"><select aria-label={t("subject_"+subject)} className={field} value={strand} onChange={e=>setStrand(e.target.value)}><option value="">{t("subject_all")}</option>{subject==="english"?<option value="english">{t("subject_english")}</option>:<>{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select><Input aria-label={t("subject_filter")} placeholder={t("subject_filter")} value={filter} onChange={e=>setFilter(e.target.value)}/></div>
     {!visible.length&&!query.isPending&&<p className="text-sm text-muted-foreground">{t("subject_lesson_empty")}</p>}
     {visible.map(l=>{
       const completed=query.data?.completion.filter(c=>c.lesson_id===l.id).length??0;
       return <article key={l.id} className="space-y-3 rounded-lg border p-4">
         <button type="button" className="w-full text-left" aria-expanded={open===l.id} onClick={()=>setOpen(open===l.id?"":l.id)}><p className="text-xs text-muted-foreground">{t("subject_"+l.strand)} · {l.topic}</p><div className="mt-1 flex items-center justify-between gap-2"><strong>{l.title}</strong>{!teacher&&completed>0&&<CheckCircle2 className="h-5 w-5 text-primary"/>}{!l.active&&<span className="text-xs">{t("subject_archived")}</span>}</div></button>
-        {open===l.id&&<><p className="whitespace-pre-wrap text-sm leading-relaxed">{l.body}</p>{l.reference&&<p className="text-xs text-muted-foreground">{t("subject_reference")}: {l.reference}</p>}
-          {l.timeline.length>0&&<div className="space-y-3"><h3 className="flex items-center gap-2 font-semibold"><Clock3 className="h-4 w-4"/>{t("subject_timeline")}</h3><ol className="ml-2 space-y-3 border-l-2 border-primary/30 pl-4">{l.timeline.map((item,i)=><li className="text-sm" key={i}><strong className="text-primary">{item.date}</strong><p>{item.event}</p></li>)}</ol></div>}
+        {open===l.id&&<><p className="whitespace-pre-wrap text-sm leading-relaxed">{l.body}</p>{l.reference&&<p className="text-xs text-muted-foreground">{t("subject_reference")}: {/^https:\/\//i.test(l.reference)?<a href={l.reference} target="_blank" rel="noreferrer" className="break-all text-primary underline">{l.reference}</a>:l.reference}</p>}
+          {subject==="history"&&l.timeline.length>0&&<div className="space-y-3"><h3 className="flex items-center gap-2 font-semibold"><Clock3 className="h-4 w-4"/>{t("subject_timeline")}</h3><ol className="ml-2 space-y-3 border-l-2 border-primary/30 pl-4">{l.timeline.map((item,i)=><li className="text-sm" key={i}><strong className="text-primary">{item.date}</strong><p>{item.event}</p></li>)}</ol></div>}
           {teacher?<div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm">{t("subject_lesson_readers")}: {completed}</span>{l.active&&<Button size="sm" variant="outline" disabled={action.isPending} onClick={()=>action.mutate(()=>archiveSubjectLesson({data:{workspaceId,lessonId:l.id}}))}>{t("subject_lesson_archive")}</Button>}</div>:<Button disabled={completed>0||action.isPending} onClick={()=>action.mutate(()=>completeSubjectLesson({data:{workspaceId,lessonId:l.id}}))}>{t(completed>0?"subject_lesson_completed":"subject_lesson_complete")}</Button>}
         </>}
       </article>;

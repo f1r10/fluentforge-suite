@@ -3,16 +3,17 @@ import { z } from "zod";
 export const timelineEntry = z.object({ date: z.string().trim().min(1).max(80), event: z.string().trim().min(1).max(500) });
 export const lessonSchema = z.object({
   workspaceId: z.string().uuid(),
-  strand: z.enum(["az_history","world_history"]),
+  strand: z.enum(["az_history","world_history","english"]),
   topic: z.string().trim().min(1).max(150),
   title: z.string().trim().min(1).max(150),
   body: z.string().trim().min(1).max(20000),
   reference: z.string().trim().max(1000).default(""),
   position: z.number().int().min(0).max(100000).default(0),
+  materialKind:z.enum(["library","reading","listening","vocabulary"]).default("library"),
   timeline: z.array(timelineEntry).max(100).default([]),
 });
 export type LessonInput = z.infer<typeof lessonSchema>;
-export type SubjectLesson = { id:string; workspace_id:string; strand:LessonInput["strand"]; topic:string; title:string; body:string; reference:string; timeline:LessonInput["timeline"]; position:number; active:boolean };
+export type SubjectLesson = { id:string; workspace_id:string; strand:LessonInput["strand"]; topic:string; title:string; body:string; reference:string; timeline:LessonInput["timeline"]; position:number; material_kind:LessonInput["materialKind"]; active:boolean };
 export type TopicProgress = { strand:string;topic:string;question_count:number;graded_count:number;mean_score:number|null;student_count:number };
 export function parseTimeline(text:string): LessonInput["timeline"] {
   return text.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>{

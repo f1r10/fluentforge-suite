@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { answerSchema, subjectQuestionSchema, gradeSubjectAnswer, type TeacherQuestion, type SubjectQuestion, type SubjectAttempt, type SubjectEnrollment } from "./subjects";
+import { subjectType, answerSchema, subjectQuestionSchema, gradeSubjectAnswer, type TeacherQuestion, type SubjectQuestion, type SubjectAttempt, type SubjectEnrollment } from "./subjects";
 
 const id = z.string().uuid();
 const workspaceInput = z.object({ workspaceId: id });
@@ -15,7 +15,7 @@ export const getSubjectHome = createServerFn({ method: "GET" }).middleware([requ
 });
 
 export const createSubjectTeacher = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ username, displayName: z.string().trim().min(1).max(100), password: z.string().min(12).max(200) }).parse(d))
+  .inputValidator((d) => z.object({ username, displayName: z.string().trim().min(1).max(100), password: z.string().min(12).max(200), subject: subjectType, title: z.string().trim().min(1).max(100), curriculumYear: z.number().int().min(2020).max(2100) }).parse(d))
   .handler(async ({ data, context }) => {
     const { requireSubjectOwner, subjectDb } = await import("./subjects.server");
     await requireSubjectOwner(context);
@@ -24,7 +24,7 @@ export const createSubjectTeacher = createServerFn({ method: "POST" }).middlewar
     const db = await subjectDb();
     const { data: created, error } = await admin.auth.admin.createUser({ email: "subject-" + randomToken(24).toLowerCase() + "@accounts.local", password: data.password, email_confirm: true });
     if (error || !created.user) throw new Error("Could not create teacher account.");
-    const result = await db.from("subject_teachers").insert({ auth_user_id: created.user.id, username: data.username, display_name: data.displayName });
+    const result = await db.rpc("provision_subject_teacher",{p_actor:context.userId,p_auth_user:created.user.id,p_username:data.username,p_name:data.displayName,p_subject:data.subject,p_title:data.title,p_year:data.curriculumYear});
     if (result.error) {
       await admin.auth.admin.deleteUser(created.user.id);
       throw new Error("Could not save teacher (username may already exist).");
@@ -54,18 +54,18 @@ export const subjectTeacherLogin = createServerFn({ method: "POST" })
       await recordAttempt(admin, "teacher", "subject:" + data.username, ip, false);
       throw new Error("Wrong username or password.");
     };
-    const row = await (await subjectDb()).from("subject_teachers").select("auth_user_id,enabled").eq("username", data.username).maybeSingle();
+    const row = await (await subjectDb()).from("subject_teachers").select("auth_user_id,enabled,subject").eq("username", data.username).maybeSingle();
     if (row.error || !row.data?.enabled) return fail();
     const { data: user } = await admin.auth.admin.getUserById(row.data.auth_user_id as string);
     if (!user.user?.email) return fail();
     const { data: auth, error } = await publicClient().auth.signInWithPassword({ email: user.user.email, password: data.password });
     if (error || !auth.session) return fail();
     await recordAttempt(admin, "teacher", "subject:" + data.username, ip, true);
-    return { access_token: auth.session.access_token, refresh_token: auth.session.refresh_token };
+    return { access_token: auth.session.access_token, refresh_token: auth.session.refresh_token, subject: row.data.subject === "english" ? "english" as const : "history" as const };
   });
 
 export const createSubjectWorkspace = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((d) => z.object({ teacherId: id, subject: z.literal("history"), title: z.string().trim().min(1).max(100), curriculumYear: z.number().int().min(2020).max(2100) }).parse(d))
+  .inputValidator((d) => z.object({ teacherId: id, subject: subjectType, title: z.string().trim().min(1).max(100), curriculumYear: z.number().int().min(2020).max(2100) }).parse(d))
   .handler(async ({ data, context }) => {
     const { requireSubjectOwner, subjectDb } = await import("./subjects.server");
     await requireSubjectOwner(context);
@@ -80,7 +80,7 @@ export const enrollSubjectStudent = createServerFn({ method: "POST" }).middlewar
     const { requireSubjectOwner, scopedWorkspace } = await import("./subjects.server");
     await requireSubjectOwner(context);
     const { db } = await scopedWorkspace(context, data.workspaceId, true);
-    const student = await db.from("students").select("id").eq("username", data.username).is("deleted_at", null).maybeSingle();
+    const student = await db.from("students").select("id").eq("username", data.username).eq("subject_only",true).is("deleted_at", null).maybeSingle();
     if (student.error || !student.data) throw new Error("Student not found.");
     const result = await db.from("subject_enrollments").upsert({ workspace_id: data.workspaceId, student_id: student.data.id, active: data.active }, { onConflict: "workspace_id,student_id" });
     if (result.error) throw new Error(result.error.message);
@@ -109,7 +109,8 @@ export const publishSubjectQuestion = createServerFn({ method: "POST" }).middlew
   .inputValidator((d) => subjectQuestionSchema.parse(d))
   .handler(async ({ context, data }) => {
     const { scopedWorkspace } = await import("./subjects.server");
-    const { db } = await scopedWorkspace(context, data.workspaceId, true);
+    const { db,workspace } = await scopedWorkspace(context, data.workspaceId, true);
+    if ((workspace.subject === "english") !== (data.strand === "english")) throw new Error("Wrong subject");
     const result = await db.from("subject_questions").insert({ workspace_id: data.workspaceId, strand: data.strand, topic: data.topic, kind: data.kind, prompt: data.prompt, source_text: data.sourceText, source_reference: data.sourceReference, options: data.options, answer_key: data.answer, explanation: data.explanation, exam_only: data.examOnly });
     if (result.error) throw new Error(result.error.message);
     return { ok: true };

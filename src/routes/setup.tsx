@@ -12,7 +12,7 @@ export const Route = createFileRoute("/setup")({
   head: () => ({
     meta: [
       { title: "First-time setup — Learning Platform" },
-      { name: "description", content: "Create the teacher account for this learning platform." },
+      { name: "description", content: "Create the platform administrator account for this learning platform." },
       { property: "og:title", content: "First-time setup — Learning Platform" },
       { property: "og:description", content: "Create the teacher account for this learning platform." },
     ],
@@ -65,7 +65,7 @@ function Setup() {
     setError("");
     try {
       await setTokens(await teacherLogin({ data: { username: f.username, password: f.password } }));
-      navigate({ to: "/teacher/settings" });
+      navigate({ to: "/admin" });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

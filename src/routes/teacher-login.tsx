@@ -26,7 +26,7 @@ function TeacherLogin() {
   const { t } = useI18n();
   const { data: b } = useSuspenseQuery(brandingQuery);
   const navigate = useNavigate();
-  const [subjectMode, setSubjectMode] = useState(false);
+  const [subjectMode, setSubjectMode] = useState(true);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -36,8 +36,14 @@ function TeacherLogin() {
     e.preventDefault();
     setBusy(true); setError("");
     try {
-      await setTokens(await (subjectMode ? subjectTeacherLogin({ data: { username, password } }) : teacherLogin({ data: { username, password } })));
-      navigate({ to: subjectMode ? "/subjects" : "/teacher" });
+      if(subjectMode){
+        const session=await subjectTeacherLogin({data:{username,password}});
+        await setTokens({access_token:session.access_token,refresh_token:session.refresh_token});
+        navigate({to:session.subject==="english"?"/english":"/history"});
+      }else{
+        await setTokens(await teacherLogin({data:{username,password}}));
+        navigate({to:"/admin"});
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally { setBusy(false); }

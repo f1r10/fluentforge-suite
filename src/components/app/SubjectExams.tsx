@@ -20,12 +20,12 @@ function showAnswer(answer:Answer|undefined) {
   return answer===undefined?"—":Array.isArray(answer)?answer.map(x=>x+1).join(", "):typeof answer==="number"?String(answer+1):answer;
 }
 
-export function SubjectExams({ workspaceId,userId,teacher,questions,roster }:{workspaceId:string;userId:string;teacher:boolean;questions:SubjectQuestion[];roster:SubjectEnrollment[]}) {
+export function SubjectExams({ workspaceId,userId,teacher,questions,roster,subject="history" }:{workspaceId:string;userId:string;teacher:boolean;subject?:"history"|"english";questions:SubjectQuestion[];roster:SubjectEnrollment[]}) {
   const {t}=useI18n();
   const qc=useQueryClient();
   const [attemptId,setAttemptId]=useState("");
   const [selected,setSelected]=useState<string[]>([]);
-  const [mode,setMode]=useState<"custom"|"dim_2027">("dim_2027");
+  const [mode,setMode]=useState<"custom"|"dim_2027">(subject==="history"?"dim_2027":"custom");
   const prefix=["subject-exams",userId,workspaceId];
   const list=useQuery({queryKey:prefix,queryFn:()=>listSubjectExams({data:{workspaceId}}),retry:false});
   const session=useQuery({queryKey:[...prefix,attemptId],queryFn:()=>getSubjectExamSession({data:{workspaceId,attemptId}}),enabled:!teacher&&!!attemptId,retry:false,refetchInterval:10000});
@@ -43,14 +43,14 @@ export function SubjectExams({ workspaceId,userId,teacher,questions,roster }:{wo
   }
   return <section data-testid="subject-exams" className="space-y-4 rounded-xl border bg-card p-4 md:p-6">
     <h2 className="text-xl font-semibold">{t("subject_exams")}</h2>
-    <p className="text-sm text-muted-foreground">{t("subject_exam_model_hint")}</p>
+    <p className="text-sm text-muted-foreground">{t(subject==="history"?"subject_exam_model_hint":"subject_english_exam_hint")}</p>
     {list.error&&<p role="alert" className="text-destructive">{list.error.message}</p>}
     {mutation.error&&<p role="alert" className="text-destructive">{mutation.error.message}</p>}
     {session.error&&<p role="alert" className="text-destructive">{session.error.message}</p>}
     {teacher&&<form onSubmit={publish} className="space-y-3 rounded-lg border p-4">
       <h3 className="font-semibold">{t("subject_exam_create")}</h3>
       <label className="grid gap-1 text-sm">{t("subject_exam_title")}<Input name="title" required maxLength={150}/></label>
-      <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-sm">{t("subject_exam_mode")}<select className={field} value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="dim_2027">DİM 2027</option><option value="custom">{t("subject_exam_custom")}</option></select></label><label className="grid gap-1 text-sm">{t("subject_exam_minutes")}<Input name="duration" type="number" defaultValue={60} min={1} max={180} required/></label></div>
+      <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-sm">{t("subject_exam_mode")}<select className={field} value={mode} onChange={e=>setMode(e.target.value as typeof mode)}>{subject==="history"&&<option value="dim_2027">DİM 2027</option>}<option value="custom">{t("subject_exam_custom")}</option></select></label><label className="grid gap-1 text-sm">{t("subject_exam_minutes")}<Input name="duration" type="number" defaultValue={60} min={1} max={180} required/></label></div>
       <p className="text-sm font-medium">{chosen.length} / {mode==="dim_2027"?30:60} · {t("subject_single")}: {dist.closed} · {t("subject_exam_coded")}: {dist.coded} · {t("subject_source_written")}: {dist.written}</p>
       {!pool.length&&<p className="text-sm text-muted-foreground">{t("subject_exam_pool_empty")}</p>}
       <div className="max-h-80 space-y-1 overflow-y-auto">{pool.map(q=><label key={q.id} className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={selected.includes(q.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,q.id]:old.filter(x=>x!==q.id))}/><span>{t("subject_"+q.kind)} · {q.topic} · {q.prompt}</span></label>)}</div>

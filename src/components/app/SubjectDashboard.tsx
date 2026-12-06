@@ -1,0 +1,162 @@
+import { useNavigate } from "@tanstack/react-router";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { BookOpen, GraduationCap, History, LogOut, Users, LayoutDashboard, FileQuestion, LibraryBig, ClipboardList, Map, Inbox, Headphones, BookType, ScrollText } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useI18n } from "@/lib/i18n";
+import { LanguageSelect } from "@/components/app/common";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { getSubjectHome, getSubjectWorkspace, publishSubjectQuestion, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, endSubjectSession } from "@/lib/subjects.functions";
+import { SubjectExams } from "@/components/app/SubjectExams";
+import { HistoryAtlas } from "@/components/app/HistoryAtlas";
+import { SubjectLearning } from "@/components/app/SubjectLearning";
+import { HISTORY_PROGRAM, type SubjectType, type Answer, type SubjectQuestion, type TeacherQuestion, type Workspace, type SubjectAttempt, type SubjectEnrollment } from "@/lib/subjects";
+
+type Run = (action: () => Promise<unknown>) => Promise<boolean>;
+const fieldClass = "w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="grid gap-1.5 text-sm font-medium">{label}{children}</label>;
+}
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="space-y-4 rounded-xl border bg-card p-4 shadow-sm md:p-6"><h2 className="text-lg font-semibold">{title}</h2>{children}</section>;
+}
+function text(form: FormData, name: string) { return String(form.get(name) ?? ""); }
+function parseOrder(value: string) {
+  return value.trim().split(/[\s,]+/).map((part) => /^\d+$/.test(part) ? Number(part) - 1 : -1);
+}
+function displayAnswer(answer: Answer) {
+  return typeof answer === "number" ? String(answer + 1) : Array.isArray(answer) ? answer.map((n) => n + 1).join(" → ") : answer;
+}
+
+type Page="overview"|"students"|"questions"|"situations"|"library"|"exams"|"review"|"atlas"|"reading"|"listening"|"vocabulary";
+export function SubjectDashboard({userId,subject}:{userId:string;subject:SubjectType}){
+  const {t}=useI18n();const qc=useQueryClient();const navigate=useNavigate();const [selected,setSelected]=useState("");const [page,setPage]=useState<Page>("overview");
+  const home=useQuery({queryKey:["subjects",userId,"home"],queryFn:()=>getSubjectHome(),retry:false});
+  const workspaces=(home.data?.workspaces??[]).filter(w=>w.subject===subject);
+  const workspace=workspaces.find(w=>w.id===selected)??workspaces[0];
+  const detail=useQuery({queryKey:["subjects",userId,workspace?.id],queryFn:()=>getSubjectWorkspace({data:{workspaceId:workspace!.id}}),enabled:!!workspace&&home.data?.role!=="owner",retry:false});
+  const mutation=useMutation({mutationFn:(fn:()=>Promise<unknown>)=>fn(),onSuccess:async()=>{await Promise.all([qc.invalidateQueries({queryKey:["subjects",userId]}),qc.invalidateQueries({queryKey:["subject-learning",userId]})]);}});
+  const run:Run=async fn=>{try{await mutation.mutateAsync(fn);return true;}catch{return false;}};
+  async function signOut(){if(home.data?.role==="student")await endSubjectSession().catch(()=>{});await qc.cancelQueries();qc.clear();await supabase.auth.signOut();navigate({to:"/",replace:true});}
+  const teacher=home.data?.role==="teacher";
+  const nav:{id:Page;label:string;icon:typeof BookOpen}[]=[{id:"overview",label:"dashboard",icon:LayoutDashboard},...(teacher?[{id:"students" as const,label:"students",icon:Users}]:[]),{id:"questions",label:"subject_question_bank",icon:FileQuestion},...(subject==="history"?[{id:"situations" as const,label:"history_situations",icon:ScrollText}]:[]),{id:"library",label:"library",icon:LibraryBig},...(subject==="history"?[{id:"atlas" as const,label:"history_atlas",icon:Map}]:[{id:"vocabulary" as const,label:"vocabulary",icon:BookType},{id:"reading" as const,label:"readings",icon:BookOpen},{id:"listening" as const,label:"listenings",icon:Headphones}]),{id:"exams",label:"exams",icon:ClipboardList},{id:"review",label:"subject_recent",icon:Inbox}];
+  const data=detail.data;
+  return <div className="flex min-h-screen flex-col bg-background md:flex-row">
+  <aside className="border-b bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col md:border-b-0 md:border-r"><div className="p-4"><h1 className="flex items-center gap-2 text-lg font-bold">{subject==="history"?<History className="h-6 w-6 text-primary"/>:<GraduationCap className="h-6 w-6 text-primary"/>}{t("subject_"+subject)}</h1><p className="mt-1 text-xs text-muted-foreground">{teacher?t("subject_teacher_login"):t("student_sign_in")}</p></div><nav className="flex gap-1 overflow-x-auto p-2 md:flex-1 md:flex-col md:overflow-y-auto">{nav.map(n=><button type="button" key={n.id} data-testid={"subject-nav-"+n.id} onClick={()=>setPage(n.id)} aria-current={page===n.id?"page":undefined} className={"flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-left text-sm "+(page===n.id?"bg-sidebar-accent font-semibold text-primary":"hover:bg-sidebar-accent")}><n.icon className="h-4 w-4"/>{t(n.label)}</button>)}</nav><div className="flex flex-wrap gap-2 border-t p-3 md:block md:space-y-2"><LanguageSelect/><Button variant="outline" size="sm" onClick={signOut}><LogOut className="mr-1 h-4 w-4"/>{t("sign_out")}</Button></div></aside>
+  <main className="min-w-0 flex-1 space-y-5 p-4 md:p-8"><header className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-2xl font-bold">{t(nav.find(n=>n.id===page)?.label??"dashboard")}</h2>{workspace&&<select aria-label={t("subject_choose_workspace")} className="max-w-xs rounded border bg-background p-2 text-sm" value={workspace.id} onChange={e=>{setSelected(e.target.value);setPage("overview");}}>{workspaces.map(w=><option key={w.id} value={w.id}>{w.title} · {t("subject_"+w.subject)} · {w.curriculum_year}</option>)}</select>}</header>
+  {home.error&&<p role="alert" className="text-destructive">{home.error.message}</p>}{detail.error&&<p role="alert" className="text-destructive">{detail.error.message}</p>}{mutation.error&&<p role="alert" className="text-destructive">{mutation.error.message}</p>}
+  {home.isPending||detail.isFetching?<p role="status" className="text-sm text-muted-foreground">{t("loading")}</p>:null}
+  {!workspace&&!home.isPending&&<p className="rounded-lg border p-5">{t("subject_no_workspace")}</p>}
+  {workspace&&data&&<>
+    {page==="overview"&&<><div className="rounded-xl border bg-card p-5"><h3 className="text-xl font-semibold">{workspace.title}</h3><p className="text-sm text-muted-foreground">{t("subject_"+subject)} · {workspace.curriculum_year}</p>{subject==="history"&&<a href={HISTORY_PROGRAM} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm text-primary underline">{t("subject_program")}</a>}</div><Stats attempts={data.attempts}/><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{nav.filter(n=>n.id!=="overview").map(n=><button key={n.id} onClick={()=>setPage(n.id)} type="button" className="rounded-xl border bg-card p-5 text-left hover:bg-muted"><n.icon className="mb-2 h-6 w-6 text-primary"/><strong>{t(n.label)}</strong></button>)}</div></>}
+    {["students","questions","situations","review"].includes(page)&&(teacher?<TeacherWorkspace key={"teacher-"+workspace.id+"-"+page} workspace={workspace} questions={data.questions as TeacherQuestion[]} attempts={data.attempts} roster={data.roster} run={run} busy={mutation.isPending} page={page}/>:<StudentWorkspace key={"student-"+workspace.id+"-"+page} workspace={workspace} questions={data.questions} attempts={data.attempts} run={run} busy={mutation.isPending} page={page}/>)}
+    {(["library","reading","listening","vocabulary"].includes(page))&&<SubjectLearning key={workspace.id+"-"+page} workspaceId={workspace.id} userId={userId} teacher={teacher} subject={subject} materialKind={page==="reading"||page==="listening"||page==="vocabulary"?page:"library"}/>}
+    {page==="exams"&&<SubjectExams key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={teacher} subject={subject} questions={data.questions} roster={data.roster}/>}
+    {page==="atlas"&&subject==="history"&&<HistoryAtlas/>}
+  </>}
+  </main></div>;
+}
+function QuestionForm({ workspace, run, busy, situation }: { workspace: Workspace; run: Run; busy: boolean; situation:boolean }) {
+  const { t } = useI18n();
+  const [kind, setKind] = useState<"single" | "chronology" | "multi_select" | "source_written">(situation?"source_written":"single");
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const target = e.currentTarget; const f = new FormData(target);
+    const raw = text(f, "key");
+    const options = kind === "source_written" ? [] : text(f, "options").split("\n").map((s) => s.trim()).filter(Boolean);
+    const answer = kind === "source_written" ? raw : kind === "single" ? (/^\d+$/.test(raw.trim()) ? Number(raw.trim()) - 1 : -1) : parseOrder(raw);
+    if (await run(() => publishSubjectQuestion({ data: { workspaceId: workspace.id, strand: workspace.subject==="english"?"english":text(f, "strand") === "world_history" ? "world_history" : "az_history", topic: text(f, "topic"), kind, prompt: text(f, "prompt"), sourceText: text(f, "source"), sourceReference: text(f, "reference"), options, answer, explanation: text(f, "explanation"), examOnly: f.get("examOnly") === "on" } }))) target.reset();
+  }
+  return <form data-testid="subject-question-form" className="grid gap-3" onSubmit={submit}>
+    <p className="text-sm text-muted-foreground">{t("subject_publish_note")}</p>
+    <div className="grid gap-3 md:grid-cols-3">
+      <Field label={t("subject_"+workspace.subject)}><select name="strand" className={fieldClass}>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select></Field>
+      <Field label={t("subject_topic")}><Input name="topic" required maxLength={150} /></Field>
+      <Field label={t("subject_question")}><select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className={fieldClass}>{(situation?["source_written"]:["single","chronology","multi_select",...(workspace.subject==="english"?["source_written"]:[])]).map((k) => <option key={k} value={k}>{t("subject_" + k)}</option>)}</select></Field>
+    </div>
+    <Field label={t("subject_question")}><Textarea name="prompt" required maxLength={5000} /></Field>
+    <Field label={t("subject_source")}><Textarea name="source" required={kind === "source_written"} maxLength={10000} /></Field>
+    <Field label={t("subject_reference")}><Input name="reference" maxLength={1000} /></Field>
+    {kind !== "source_written" && <Field label={t("subject_options")}><Textarea name="options" required rows={5} /></Field>}
+    <Field label={t("subject_key")}><Textarea name="key" required maxLength={5000} /></Field>
+    <Field label={t("subject_explanation")}><Textarea name="explanation" maxLength={5000} /></Field>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="examOnly" />{t("subject_exam_only")}</label>
+    <Button disabled={busy}>{t("subject_add_question")}</Button>
+  </form>;
+}
+
+function TeacherWorkspace({ workspace, questions, attempts, roster, run, busy,page }: { workspace: Workspace; questions: TeacherQuestion[]; attempts: SubjectAttempt[]; roster: SubjectEnrollment[]; run: Run; busy: boolean;page:Page }) {
+  const { t } = useI18n();
+  const [newKey,setNewKey]=useState("");
+  async function addStudent(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const target=e.currentTarget; const f=new FormData(target);
+    setNewKey("");
+    if(await run(async()=>{const r=await createSubjectStudent({data:{workspaceId:workspace.id,username:text(f,"username"),firstName:text(f,"firstName"),lastName:text(f,"lastName")}});setNewKey(r.key);}))target.reset();
+  }
+  return <div className="grid gap-6">
+    {page==="students"&&<Panel title={t("subject_roster")}>
+      <details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">{t("subject_student_create")}</summary><form data-testid="subject-student-create" className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={addStudent}><Field label={t("first_name")}><Input name="firstName" required maxLength={80}/></Field><Field label={t("last_name")}><Input name="lastName" required maxLength={80}/></Field><Field label={t("username")}><Input name="username" required pattern={"[a-zA-Z0-9._\\-]{3,40}"} autoComplete="off"/></Field><Button className="self-end" disabled={busy}>{t("subject_student_create")}</Button></form></details>
+      {newKey && <div role="status" className="space-y-2 rounded-lg border p-3"><p className="text-sm font-medium">{t("subject_student_key_once")}</p><code className="block break-all select-all">{newKey}</code><Button size="sm" variant="outline" onClick={()=>setNewKey("")}>{t("subject_exam_close")}</Button></div>}
+      {roster.map((r) => <div key={r.student_id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{r.students?.first_name} {r.students?.last_name} @{r.students?.username} · {t(r.active ? "subject_enabled" : "subject_disabled")}</span>{<Button variant="outline" size="sm" disabled={busy} onClick={()=>void run(()=>setSubjectEnrollmentActive({data:{workspaceId:workspace.id,studentId:r.student_id,active:!r.active}}))}>{t(r.active?"subject_remove":"subject_enrollment_restore")}</Button>}</div>)}
+    </Panel>}
+    {(page==="questions"||page==="situations")&&<><Panel title={t("subject_add_question")}><QuestionForm workspace={workspace} run={run} busy={busy} situation={page==="situations"} /></Panel>
+    <Panel title={t("subject_question_bank")}>
+      {questions.length === 0 && <p>{t("subject_no_questions")}</p>}
+      {questions.filter(q=>workspace.subject==="english"||((q.kind==="source_written") === (page==="situations"))).map((q) => <article key={q.id} className="space-y-2 border-t pt-3"><p className="text-xs text-muted-foreground">{t("subject_" + q.strand)} · {q.topic} · {t("subject_" + q.kind)} {q.exam_only && " · " + t("subject_exam_only")}</p><p className="whitespace-pre-wrap font-medium">{q.prompt}</p>{q.source_text && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{q.source_text}</p>}{q.options.map((o, i) => <p key={i} className="text-sm">{i + 1}. {o}</p>)}<p className="text-sm">{t("subject_key")}: {displayAnswer(q.answer_key)}</p><p className="text-sm">{q.explanation}</p>{q.active ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => archiveSubjectQuestion({ data: { workspaceId: workspace.id, questionId: q.id } }))}>{t("subject_archive")}</Button> : <p className="text-sm text-muted-foreground">{t("subject_archived")}</p>}</article>)}
+    </Panel></>}
+    {page==="review"&&<Panel title={t("subject_recent")}>{attempts.length === 0 && <p>{t("subject_no_attempts")}</p>}{attempts.map((a) => <AttemptReview key={a.id} workspace={workspace} attempt={a} question={questions.find((q) => q.id === a.question_id)} name={roster.find((r) => r.student_id === a.student_id)?.students?.username} run={run} busy={busy} />)}</Panel>}
+  </div>;
+}
+function Stats({ attempts }: { attempts: SubjectAttempt[] }) {
+  const { t } = useI18n();
+  const scored = attempts.filter((a) => a.score !== null);
+  const mean = scored.length ? Math.round(scored.reduce((sum, a) => sum + Number(a.score), 0) * 100 / scored.length) + "%" : "—";
+  return <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[[t("subject_count"), attempts.length], [t("subject_score"), mean], [t("subject_correct"), scored.filter((a) => Number(a.score) === 1).length], [t("subject_manual"), attempts.length - scored.length]].map(([label, value]) => <div key={label} className="rounded-lg border bg-card p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-2 text-2xl font-semibold">{value}</p></div>)}</div>;
+}
+
+function AttemptReview({ workspace, attempt, question, name, run, busy }: { workspace: Workspace; attempt: SubjectAttempt; question?: TeacherQuestion; name?: string; run: Run; busy: boolean }) {
+  const { t } = useI18n();
+  async function review(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const f = new FormData(e.currentTarget);
+    const score = Number(text(f, "score")) as 0 | 0.5 | 1;
+    await run(() => reviewSubjectAnswer({ data: { workspaceId: workspace.id, attemptId: attempt.id, score, feedback: text(f, "feedback") } }));
+  }
+  return <article className="space-y-2 border-t pt-3 text-sm"><p className="font-medium">{name ?? "—"} · {question?.prompt ?? attempt.question_id}</p><p className="whitespace-pre-wrap">{t("subject_answer")}: {displayAnswer(attempt.submitted_answer)}</p>{attempt.score === null ? <form className="grid gap-2 rounded-md bg-muted/50 p-3" onSubmit={review}>{question && <p className="whitespace-pre-wrap">{t("subject_key")}: {displayAnswer(question.answer_key)}</p>}<Field label={t("subject_review_score")}><select name="score" className={fieldClass}><option value="0">0</option><option value="0.5">0.5</option><option value="1">1</option></select></Field><Field label={t("subject_feedback")}><Textarea name="feedback" required maxLength={5000} /></Field><Button size="sm" disabled={busy}>{t("subject_review")}</Button></form> : <p>{t("subject_score")}: {attempt.score} / 1 · {attempt.feedback}</p>}</article>;
+}
+
+function StudentWorkspace({ workspace, questions, attempts, run, busy,page }: { workspace: Workspace; questions: SubjectQuestion[]; attempts: SubjectAttempt[]; run: Run; busy: boolean;page:Page }) {
+  const { t } = useI18n();
+  const [strand, setStrand] = useState("");
+  const [filter, setFilter] = useState("");
+  const filtered = questions.filter((q) => (workspace.subject==="english"||((q.kind==="source_written")===(page==="situations"))) && (!strand || q.strand === strand) && (!filter || q.topic.toLocaleLowerCase().includes(filter.toLocaleLowerCase())));
+  const [questionId, setQuestionId] = useState("");
+  const question = filtered.find((q) => q.id === questionId) ?? filtered[0];
+  return <div className="space-y-6">
+    {page!=="review"&&<Panel title={t("subject_practice")}>
+      <div className="grid gap-3 sm:grid-cols-2"><Field label={t("subject_"+workspace.subject)}><select value={strand} onChange={(e) => setStrand(e.target.value)} className={fieldClass}><option value="">{t("subject_all")}</option>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></select></Field><Field label={t("subject_filter")}><Input value={filter} onChange={(e) => setFilter(e.target.value)} /></Field></div>
+      {filtered.length > 0 && <Field label={t("subject_question")}><select value={question?.id ?? ""} className={fieldClass} onChange={(e) => setQuestionId(e.target.value)}>{filtered.map((q) => <option key={q.id} value={q.id}>{q.topic} · {q.prompt.slice(0, 75)}</option>)}</select></Field>}
+      {question ? <StudentQuestion key={question.id} workspace={workspace} question={question} run={run} busy={busy} /> : <p>{t("subject_no_questions")}</p>}
+    </Panel>}
+    {page==="review"&&<Panel title={t("subject_recent")}>{attempts.length === 0 && <p>{t("subject_no_attempts")}</p>}{attempts.map((a) => <article key={a.id} className="space-y-1 border-t pt-3 text-sm"><p className="font-medium">{questions.find((q) => q.id === a.question_id)?.prompt ?? t("subject_archived")}</p><p>{t("subject_answer")}: {displayAnswer(a.submitted_answer)}</p><p>{a.score === null ? t("subject_pending") : t("subject_score") + ": " + a.score + " / 1"}</p>{a.feedback && <p className="whitespace-pre-wrap">{t("subject_feedback")}: {a.feedback}</p>}</article>)}</Panel>}
+  </div>;
+}
+
+function StudentQuestion({ workspace, question, run, busy }: { workspace: Workspace; question: SubjectQuestion; run: Run; busy: boolean }) {
+  const { t } = useI18n();
+  const [result, setResult] = useState<{ score: number | null; feedback: string | null } | null>(null);
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); const f = new FormData(e.currentTarget);
+    const raw = text(f, "answer");
+    const answer = question.kind === "single" ? (raw === "" ? -1 : Number(raw)) : question.kind === "chronology" ? parseOrder(raw) : question.kind === "multi_select" ? f.getAll("answer").map(Number) : raw;
+    await run(async () => { const response = await submitSubjectAnswer({ data: { workspaceId: workspace.id, questionId: question.id, answer } }); setResult(response); return response; });
+  }
+  return <form data-testid="subject-practice-question" onSubmit={submit} className="space-y-4 rounded-lg border bg-background p-4">
+    <p className="text-xs text-muted-foreground">{question.topic} · {t("subject_" + question.kind)}</p>
+    {question.source_text && <blockquote className="whitespace-pre-wrap rounded-md border-l-4 border-primary bg-muted p-4 text-sm">{question.source_text}{question.source_reference && <footer className="mt-2 text-xs text-muted-foreground">{question.source_reference}</footer>}</blockquote>}
+    <p className="whitespace-pre-wrap font-semibold">{question.prompt}</p>
+    {question.kind === "single" ? <fieldset className="space-y-2">{question.options.map((option, i) => <label key={i} className="flex cursor-pointer items-center gap-3 rounded-md border p-3"><input type="radio" name="answer" value={i} required />{option}</label>)}</fieldset> : question.kind === "multi_select" ? <fieldset className="space-y-2">{question.options.map((option, i) => <label key={i} className="flex cursor-pointer items-center gap-3 rounded-md border p-3"><input type="checkbox" name="answer" value={i} />{option}</label>)}</fieldset> : question.kind === "chronology" ? <><ol className="list-decimal space-y-1 pl-6">{question.options.map((option, i) => <li key={i}>{option}</li>)}</ol><Field label={t("subject_order_hint")}><Input name="answer" required placeholder="3 1 2" /></Field></> : <Field label={t("subject_answer")}><Textarea name="answer" rows={6} required maxLength={5000} /></Field>}
+    <Button disabled={busy}>{t("subject_submit")}</Button>
+    {result && <div role="status" className="rounded-md border bg-muted p-3 text-sm"><strong>{result.score === null ? t("subject_pending") : result.score === 1 ? t("subject_correct") : t("subject_wrong")}</strong>{result.feedback && <p className="mt-2 whitespace-pre-wrap">{result.feedback}</p>}</div>}
+  </form>;
+}

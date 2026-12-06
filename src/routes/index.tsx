@@ -39,7 +39,7 @@ function StudentLogin() {
     try {
       const session = await studentLogin({ data: { key } });
       await setTokens({ access_token: session.access_token, refresh_token: session.refresh_token });
-      navigate({ to: session.subjectOnly ? "/subjects" : "/student" });
+      navigate({ to: session.subjectOnly ? (session.subject==="english"?"/english":"/history") : "/student" });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally { setBusy(false); }

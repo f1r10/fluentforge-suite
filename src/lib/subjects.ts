@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-export const SUBJECTS = [{ id: "history", label: "subject_history" }] as const;
+export const SUBJECTS = [{ id: "english", label: "subject_english" }, { id: "history", label: "subject_history" }] as const;
+export const subjectType = z.enum(["english","history"]);
+export type SubjectType = z.infer<typeof subjectType>;
+export function subjectPath(subject: SubjectType) { return subject === "english" ? "/english" as const : "/history" as const; }
 export const HISTORY_PROGRAM = "https://dim.gov.az/az/metbuat/xeberler/abituriyentlerin-nezerine-6";
 export const questionKind = z.enum(["single", "chronology", "multi_select", "source_written"]);
 export const answerSchema = z.union([z.number().int().min(0).max(5), z.array(z.number().int().min(0).max(5)).min(2).max(6), z.string().trim().min(1).max(5000)]);
@@ -8,7 +11,7 @@ export type Answer = z.infer<typeof answerSchema>;
 
 export const subjectQuestionSchema = z.object({
   workspaceId: z.string().uuid(),
-  strand: z.enum(["az_history", "world_history"]),
+  strand: z.enum(["az_history", "world_history", "english"]),
   topic: z.string().trim().min(1).max(150),
   kind: questionKind,
   prompt: z.string().trim().min(1).max(5000),
@@ -33,7 +36,7 @@ export const subjectQuestionSchema = z.object({
 export type SubjectQuestion = {
   id: string;
   workspace_id: string;
-  strand: "az_history" | "world_history";
+  strand: "az_history" | "world_history" | "english";
   topic: string;
   kind: z.infer<typeof questionKind>;
   prompt: string;
@@ -44,8 +47,8 @@ export type SubjectQuestion = {
   exam_only?: boolean;
 };
 export type TeacherQuestion = SubjectQuestion & { answer_key: Answer; explanation: string };
-export type Workspace = { id: string; title: string; subject: string; curriculum_year: number; teacher_id: string };
-export type SubjectTeacher = { id: string; username: string; display_name: string; enabled: boolean };
+export type Workspace = { id: string; title: string; subject: SubjectType; curriculum_year: number; teacher_id: string };
+export type SubjectTeacher = { id: string; username: string; display_name: string; enabled: boolean; subject: SubjectType };
 export type SubjectAttempt = { id: string; question_id: string; student_id: string; submitted_answer: Answer; score: number | null; feedback: string | null; created_at: string };
 export type SubjectEnrollment = { student_id: string; active: boolean; students: { username: string; first_name: string; last_name: string } | null };
 
@@ -68,10 +71,10 @@ export function gradeSubjectAnswer(question: TeacherQuestion, answer: Answer): n
   return Array.isArray(key) && answer.every((x, i) => x === key[i]) ? 1 : 0;
 }
 
-export type SubjectActor = { role: "owner" } | { role: "teacher"; teacherId: string } | { role: "student"; studentId: string; legacyAccess?: boolean };
+export type SubjectActor = { role: "owner" } | { role: "teacher"; teacherId: string; subject?: SubjectType } | { role: "student"; studentId: string; legacyAccess?: boolean };
 
 export function canAccessSubjectWorkspace(actor: SubjectActor, workspace: Workspace, activeEnrollment: boolean, write: boolean): boolean {
   if (actor.role === "owner") return true;
-  if (actor.role === "teacher") return actor.teacherId === workspace.teacher_id;
-  return !write && activeEnrollment;
+  if (actor.role === "teacher") return actor.teacherId === workspace.teacher_id && (!actor.subject || actor.subject === workspace.subject);
+  return !write && activeEnrollment && actor.legacyAccess !== true;
 }

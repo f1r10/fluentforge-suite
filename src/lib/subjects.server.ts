@@ -15,11 +15,11 @@ export async function subjectActor(context: AuthContext): Promise<SubjectActor> 
   const role = await db.from("user_roles").select("role").eq("user_id", context.userId).eq("role", "teacher").maybeSingle();
   if (role.error) throw new Error("Authorization unavailable.");
   if (role.data) return { role: "owner" };
-  const teacher = await db.from("subject_teachers").select("id,enabled").eq("auth_user_id", context.userId).maybeSingle();
+  const teacher = await db.from("subject_teachers").select("id,enabled,subject").eq("auth_user_id", context.userId).maybeSingle();
   if (teacher.error) throw new Error("Authorization unavailable.");
   if (teacher.data) {
     if (!teacher.data.enabled) throw new Error("Forbidden");
-    return { role: "teacher", teacherId: teacher.data.id as string };
+    return { role: "teacher", teacherId: teacher.data.id as string, subject: teacher.data.subject === "english" ? "english" : "history" };
   }
   const student = await (context.supabase as unknown as SupabaseClient).rpc("current_subject_student_id");
   if (student.error || !student.data || typeof student.data !== "string") throw new Error("Forbidden");
@@ -57,6 +57,7 @@ export async function subjectHome(context: AuthContext) {
   let query = db.from("subject_workspaces").select("*").order("title");
   if (actor.role === "teacher") query = query.eq("teacher_id", actor.teacherId);
   if (actor.role === "student") {
+    if(actor.legacyAccess) return {role:actor.role,legacyAccess:true,workspaces:[] as Workspace[],teachers:[] as SubjectTeacher[]};
     const members = await db.from("subject_enrollments").select("workspace_id").eq("student_id", actor.studentId).eq("active", true);
     if (members.error) throw new Error(members.error.message);
     const ids = (members.data ?? []).map((r) => r.workspace_id as string);
@@ -65,7 +66,7 @@ export async function subjectHome(context: AuthContext) {
   }
   const rows = await query;
   if (rows.error) throw new Error(rows.error.message);
-  const teachers = actor.role === "owner" ? await db.from("subject_teachers").select("id,username,display_name,enabled").order("display_name") : null;
+  const teachers = actor.role === "owner" ? await db.from("subject_teachers").select("id,username,display_name,enabled,subject").order("display_name") : null;
   if (teachers?.error) throw new Error(teachers.error.message);
   return { role: actor.role, legacyAccess: actor.role === "student" && actor.legacyAccess === true, workspaces: (rows.data ?? []) as Workspace[], teachers: (teachers?.data ?? []) as SubjectTeacher[] };
 }
