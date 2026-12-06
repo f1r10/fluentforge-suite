@@ -2,7 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 import { adminClient } from "./security.server";
 import { canAccessSubjectWorkspace, type SubjectActor, type SubjectTeacher, type Workspace } from "./subjects";
-type AuthContext = { userId: string; supabase: SupabaseClient<Database> };
+type AuthContext = { userId: string; supabase: SupabaseClient<Database>; claims?: unknown };
 
 // The adapter stays compatible with both existing PostgREST runtimes.
 // These new tables are service-only and intentionally unavailable to browser clients.
@@ -15,10 +15,14 @@ export async function subjectActor(context: AuthContext): Promise<SubjectActor> 
   const role = await db.from("user_roles").select("role").eq("user_id", context.userId).eq("role", "teacher").maybeSingle();
   if (role.error) throw new Error("Authorization unavailable.");
   if (role.data) return { role: "owner" };
-  const teacher = await db.from("subject_teachers").select("id,enabled,subject").eq("auth_user_id", context.userId).maybeSingle();
+  const teacher = await db.from("subject_teachers").select("id,enabled,subject,credential_epoch").eq("auth_user_id", context.userId).maybeSingle();
   if (teacher.error) throw new Error("Authorization unavailable.");
   if (teacher.data) {
     if (!teacher.data.enabled) throw new Error("Forbidden");
+    const sessionId=(context.claims as {session_id?:string}|undefined)?.session_id;
+    if(!sessionId)throw new Error("Teacher session unavailable. Sign in again.");
+    const session=await db.from("subject_teacher_sessions").select("auth_session_id").eq("teacher_id",teacher.data.id).eq("auth_session_id",sessionId).eq("credential_epoch",teacher.data.credential_epoch).is("revoked_at",null).maybeSingle();
+    if(session.error||!session.data)throw new Error("Teacher session unavailable. Sign in again.");
     return { role: "teacher", teacherId: teacher.data.id as string, subject: teacher.data.subject === "english" ? "english" : "history" };
   }
   const student = await (context.supabase as unknown as SupabaseClient).rpc("current_subject_student_id");

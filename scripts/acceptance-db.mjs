@@ -59,6 +59,7 @@ async function verifySchemaSecurity() {
     "lesson_step_progress",
     "backup_event_restore_batches",
     "subject_teachers",
+    "subject_teacher_sessions",
     "subject_workspaces",
     "subject_enrollments",
     "subject_questions",
@@ -111,6 +112,8 @@ async function verifySchemaSecurity() {
     "create_subject_student",
     "rotate_subject_student_key",
     "establish_subject_session",
+    "register_subject_teacher_session",
+    "begin_subject_teacher_reset",
   ];
   const functionRows = await sql`
     select
@@ -826,7 +829,7 @@ END $test$;`);
 }
 
 async function verifySubjectIsolation() {
-  const subjectTables = ["subject_teachers", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
+  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
   const privileges = await sql`
     select table_name,
       has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,
@@ -1075,8 +1078,29 @@ BEGIN
   IF public.current_subject_student_id() IS DISTINCT FROM s OR public.current_student_id() IS NOT NULL THEN
     RAISE EXCEPTION 'Subject-only identity exposed legacy privileges';
   END IF;
-  UPDATE public.student_sessions SET revoked_at=now() WHERE auth_session_id=student_session;
+  PERFORM public.rotate_subject_student_key(w1,teacher_auth,s,repeat('b',64),'BBBB');
   IF public.current_subject_student_id() IS NOT NULL THEN RAISE EXCEPTION 'Revoked subject session still valid'; END IF;
+  blocked:=false;
+  BEGIN PERFORM public.establish_subject_session(s,repeat('a',64),gen_random_uuid(),null,null);
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Old access key created session'; END IF;
+  PERFORM public.establish_subject_session(s,repeat('b',64),gen_random_uuid(),null,null);
+  PERFORM public.register_subject_teacher_session(t1,1,gen_random_uuid());
+  UPDATE public.subject_teachers SET enabled=false WHERE id=t1;
+  IF EXISTS(SELECT 1 FROM public.subject_teacher_sessions WHERE teacher_id=t1 AND revoked_at IS NULL)
+    OR EXISTS(SELECT 1 FROM public.student_sessions WHERE student_id=s AND revoked_at IS NULL) THEN
+    RAISE EXCEPTION 'Disabled teacher left active sessions';
+  END IF;
+  blocked:=false;
+  BEGIN PERFORM public.register_subject_teacher_session(t1,1,gen_random_uuid());
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Disabled teacher opened session'; END IF;
+  UPDATE public.subject_teachers SET enabled=true,credential_epoch=2 WHERE id=t1;
+  blocked:=false;
+  BEGIN PERFORM public.register_subject_teacher_session(t1,1,gen_random_uuid());
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Old credential epoch opened session'; END IF;
+  PERFORM public.register_subject_teacher_session(t1,2,gen_random_uuid());
   INSERT INTO public.students(auth_user_id,first_name,last_name,username,status) VALUES(legacy_auth,'Legacy','Student','account-legacy-'||suffix,'active') RETURNING id INTO legacy;
   INSERT INTO public.student_sessions(student_id,auth_session_id) VALUES(legacy,legacy_session);
   PERFORM set_config('request.jwt.claim.sub',legacy_auth::text,true);

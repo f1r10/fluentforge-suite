@@ -46,7 +46,7 @@ export const subjectTeacherLogin = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ username, password: z.string().min(1).max(200) }).parse(d))
   .handler(async ({ data }) => {
     const { subjectDb } = await import("./subjects.server");
-    const { adminClient, publicClient, checkRateLimit, recordAttempt } = await import("./security.server");
+    const { adminClient, publicClient, checkRateLimit, recordAttempt, decodeJwt } = await import("./security.server");
     const admin = await adminClient();
     const ip = getRequest()?.headers.get("cf-connecting-ip") ?? getRequest()?.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
     await checkRateLimit(admin, "teacher", "subject:" + data.username, ip);
@@ -54,12 +54,15 @@ export const subjectTeacherLogin = createServerFn({ method: "POST" })
       await recordAttempt(admin, "teacher", "subject:" + data.username, ip, false);
       throw new Error("Wrong username or password.");
     };
-    const row = await (await subjectDb()).from("subject_teachers").select("auth_user_id,enabled,subject").eq("username", data.username).maybeSingle();
+    const row = await (await subjectDb()).from("subject_teachers").select("id,auth_user_id,enabled,subject,credential_epoch").eq("username", data.username).maybeSingle();
     if (row.error || !row.data?.enabled) return fail();
     const { data: user } = await admin.auth.admin.getUserById(row.data.auth_user_id as string);
     if (!user.user?.email) return fail();
     const { data: auth, error } = await publicClient().auth.signInWithPassword({ email: user.user.email, password: data.password });
     if (error || !auth.session) return fail();
+    const claims=decodeJwt(auth.session.access_token);
+    const registered=await (await subjectDb()).rpc("register_subject_teacher_session",{p_teacher:row.data.id,p_epoch:row.data.credential_epoch,p_session:String(claims["session_id"])});
+    if(registered.error)return fail();
     await recordAttempt(admin, "teacher", "subject:" + data.username, ip, true);
     return { access_token: auth.session.access_token, refresh_token: auth.session.refresh_token, subject: row.data.subject === "english" ? "english" as const : "history" as const };
   });
@@ -190,10 +193,15 @@ export const endSubjectSession=createServerFn({method:"POST"}).middleware([requi
   .handler(async({context})=>{
     const {subjectActor,subjectDb}=await import("./subjects.server");
     const actor=await subjectActor(context);
-    if(actor.role!=="student")return {ok:true};
+    if(actor.role==="owner")return {ok:true};
     const claims=context.claims as Record<string,unknown>;
     const sessionId=claims["session_id"];
     if(typeof sessionId!=="string")throw new Error("Session unavailable.");
+    if(actor.role==="teacher"){
+      const result=await (await subjectDb()).from("subject_teacher_sessions").update({revoked_at:new Date().toISOString()}).eq("teacher_id",actor.teacherId).eq("auth_session_id",sessionId).is("revoked_at",null);
+      if(result.error)throw new Error(result.error.message);
+      return {ok:true};
+    }
     const r=await (await subjectDb()).from("student_sessions").update({revoked_at:new Date().toISOString(),last_seen_at:new Date().toISOString()}).eq("student_id",actor.studentId).eq("auth_session_id",sessionId).is("revoked_at",null);
     if(r.error)throw new Error(r.error.message);
     return {ok:true};
@@ -212,4 +220,25 @@ export const rotateSubjectStudentKey=createServerFn({method:"POST"}).middleware(
     const result=await db.rpc("rotate_subject_student_key",{p_workspace:data.workspaceId,p_actor:context.userId,p_student:data.studentId,p_key_hash:sha256(key),p_key_hint:key.slice(-4)});
     if(result.error)throw new Error(result.error.message);
     return {key};
+  });
+
+export const resetSubjectTeacherPassword=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+  .inputValidator(d=>z.object({teacherId:id,password:z.string().min(12).max(200)}).parse(d))
+  .handler(async({context,data})=>{
+    const {requireSubjectOwner,subjectDb}=await import("./subjects.server");
+    await requireSubjectOwner(context);
+    const db=await subjectDb();
+    const reset=await db.rpc("begin_subject_teacher_reset",{p_actor:context.userId,p_teacher:data.teacherId});
+    const row=Array.isArray(reset.data)?reset.data[0]:reset.data;
+    if(reset.error||!row?.auth_user_id)throw new Error("Teacher unavailable.");
+    const {adminClient,audit}=await import("./security.server");
+    const admin=await adminClient();
+    const changed=await admin.auth.admin.updateUserById(row.auth_user_id,{password:data.password});
+    if(changed.error)throw new Error("Password reset failed. Account remains disabled; retry from administration.");
+    if(row.previously_enabled){
+      const restored=await db.from("subject_teachers").update({enabled:true}).eq("id",data.teacherId).eq("credential_epoch",row.credential_epoch).select("id").single();
+      if(restored.error)throw new Error("Password changed, but account must be re-enabled manually.");
+    }
+    await audit(admin,{actor_type:"teacher",actor_id:context.userId,action:"subject_teacher_password_reset",entity_type:"subject_teacher",entity_id:data.teacherId,summary:"Reset scoped teacher password and revoked sessions"});
+    return {ok:true};
   });
