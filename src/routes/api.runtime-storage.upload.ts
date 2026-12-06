@@ -48,7 +48,7 @@ export const Route = createFileRoute("/api/runtime-storage/upload")({
             });
           }
 
-          const limit = capability.bucket==="sources"&&capability.path.startsWith("subject-imports/")?100*1024*1024:capability.bucket==="sources"&&capability.path.startsWith("subject-media/")?20*1024*1024:runtimeBucketLimit(capability.bucket);
+          const limit = capability.bucket==="backups"&&capability.path.startsWith("subject-backups/")?50*1024*1024:capability.bucket==="sources"&&capability.path.startsWith("subject-imports/")?100*1024*1024:capability.bucket==="sources"&&capability.path.startsWith("subject-media/")?20*1024*1024:runtimeBucketLimit(capability.bucket);
           const contentLength = Number(
             request.headers.get("content-length") ?? 0,
           );

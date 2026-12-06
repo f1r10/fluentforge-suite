@@ -48,10 +48,10 @@ begin
  -- Topic hierarchy is inserted root-first, even when timestamps are equal.
  rows:=p_snapshot->'tables'->'subject_topics';
  count_rows:=0;
- for r in with recursive nodes as(select value as row from jsonb_array_elements(rows)), tree as(
- select row,0 depth from nodes where row->>'parent_id' is null
- union all select n.row,t.depth+1 from nodes n join tree t on n.row->>'parent_id'=t.row->>'id' where t.depth<100
- ) select row from tree order by depth,row->>'id'
+ for r in with recursive nodes as(select value as node_data from jsonb_array_elements(rows)), tree as(
+ select node_data,0 depth from nodes where node_data->>'parent_id' is null
+ union all select n.node_data,t.depth+1 from nodes n join tree t on n.node_data->>'parent_id'=t.node_data->>'id' where t.depth<100
+ ) select node_data from tree order by depth,node_data->>'id'
  loop
  count_rows:=count_rows+1;current_id:=(r->>'id')::uuid;
  select workspace_id into existing_workspace from public.subject_topics where id=current_id;

@@ -136,6 +136,8 @@ async function verifySchemaSecurity() {
     "subject_monitor_page",
     "subject_restore_content",
     "subject_trash_page",
+    "subject_backup_snapshot",
+    "subject_backup_restore",
   ];
   const functionRows = await sql`
     select
@@ -851,7 +853,7 @@ END $test$;`);
 }
 
 async function verifySubjectIsolation() {
-  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_topics", "subject_groups", "subject_group_members", "subject_catalogs", "subject_catalog_items", "subject_catalog_students", "subject_catalog_groups", "subject_threads", "subject_messages", "subject_notifications", "subject_notification_reads", "subject_audit", "subject_restore_records", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
+  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_topics", "subject_groups", "subject_group_members", "subject_catalogs", "subject_catalog_items", "subject_catalog_students", "subject_catalog_groups", "subject_threads", "subject_messages", "subject_notifications", "subject_notification_reads", "subject_audit", "subject_restore_records", "subject_backups", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
   const privileges = await sql`
     select table_name,
       has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,
@@ -1329,8 +1331,35 @@ BEGIN
  IF public.subject_monitor_page(w,'all',0,40)->>'total'<>'0' THEN RAISE EXCEPTION 'Unexpected monitor entries'; END IF;
 END $ops$;`);pass("Full scoped analytics, immutable archive restore and monitor queries");}finally{await sql.unsafe("rollback");}
 }
+async function verifyScopedBackup(){
+ await sql.unsafe("begin");
+ try{await sql.unsafe(`DO $backup_test$
+DECLARE a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); ta uuid; tb uuid; wa uuid; wb uuid; q uuid; snap jsonb; report jsonb; blocked boolean;
+suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(a,'backup-a-'||suffix,'A') RETURNING id INTO ta;
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(b,'backup-b-'||suffix,'B') RETURNING id INTO tb;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(ta,'history','A',2027) RETURNING id INTO wa;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(tb,'history','B',2027) RETURNING id INTO wb;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(wa,'az_history','Test','single','Test','["A","B"]','0') RETURNING id INTO q;
+ snap:=public.subject_backup_snapshot(wa,a);
+ IF jsonb_array_length(snap->'tables'->'subject_questions')<>1 OR snap->'tables'?'students' THEN RAISE EXCEPTION 'Invalid scoped snapshot'; END IF;
+ DELETE FROM public.subject_questions WHERE id=q;
+ report:=public.subject_backup_restore(wa,a,snap);
+ IF report->>'inserted'<>'1' OR NOT EXISTS(select 1 from public.subject_questions where id=q and workspace_id=wa) THEN RAISE EXCEPTION 'Missing content not restored: %',report;END IF;
+ report:=public.subject_backup_restore(wa,a,snap);
+ IF report->>'inserted'<>'0' THEN RAISE EXCEPTION 'Restore not idempotent'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_backup_restore(wb,b,snap); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Cross-workspace restore accepted';END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_backup_snapshot(wa,b); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign teacher snapshot accepted';END IF;
+END $backup_test$;`);pass("Scoped backup isolation, missing content recovery and idempotence");}finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifyScopedBackup();
   await verifyScopedOperations();
   await verifyScopedCommunication();
   await verifyScopedOrganization();

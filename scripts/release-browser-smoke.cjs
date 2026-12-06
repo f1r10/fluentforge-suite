@@ -433,6 +433,14 @@ async function gotoHydrated(page, path) {
     await historyPage.getByTestId("subject-exports").getByRole("button",{name:"Download report",exact:true}).click();
     assert((await download).suggestedFilename().endsWith(".csv"),"Scoped CSV download failed");
     console.log("[ok] monitoring, analytics, audit and export navigation");
+    await historyPage.getByTestId("subject-nav-backups").click();
+    const backups=historyPage.getByTestId("subject-backups");
+    await backups.getByRole("button",{name:"Create content backup",exact:true}).click();
+    await backups.getByRole("heading",{name:"Backup manifest",exact:true}).waitFor({timeout:30000});
+    await backups.getByRole("checkbox",{name:/I understand this adds missing content/}).check();
+    await backups.getByRole("button",{name:"Restore missing content",exact:true}).click();
+    await backups.getByText(/Records restored: 0/).waitFor({timeout:30000});
+    console.log("[ok] scoped content backup creation and idempotent restore");
 
     await historyStudentPage.getByTestId("subject-nav-questions").click();
     await historyStudentPage.getByRole("textbox",{name:"Filter topics",exact:true}).fill("History practice fixture");

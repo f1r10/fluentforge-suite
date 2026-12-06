@@ -189,6 +189,8 @@ export function sanitizeBackupRow(
   const row = { ...source };
 
   if (table === "students") {
+    if(row["subject_only"]===true)return null;
+    delete row["subject_only"];
     row["auth_user_id"] = null;
   }
   if (table === "questions") {
