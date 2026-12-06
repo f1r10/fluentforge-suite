@@ -80,3 +80,59 @@ def segment_native_booklet(doc):
                 if expected>count:
                     return result
     return []
+
+
+# Numbered sub-statements are part of the question, not new questions.
+# Accept row-start choices and choices aligned on the same row with spaces.
+_CHOICE = re.compile(r"(?:^|[ \t]{2,})([A-F])(?:[ \t]*\)|\.[ \t]+)[ \t]*", re.MULTILINE)
+
+
+def booklet_items(segments: list[dict]) -> list[dict]:
+    items = []
+    for segment in segments:
+        number = segment["number"]
+        body = re.sub(r"^\s*\d{1,3}\s*[.)]\s*", "", segment["text"], count=1)
+        # The native text layer of some Azerbaijani PDFs maps these glyphs
+        # incorrectly. Restore the letters, not the source's spelling.
+        body = body.translate(str.maketrans({"Ġ": "İ", "ġ": "Ş", "Ģ": "ş"}))
+        markers = list(_CHOICE.finditer(body))
+        prompt = body[:markers[0].start()].strip() if markers else body.strip()
+        options = [
+            {"id": m.group(1).lower(), "text": " ".join(
+                body[m.end():markers[i+1].start() if i+1<len(markers) else len(body)].split()
+            )}
+            for i,m in enumerate(markers)
+        ]
+        warnings = []
+        visual = segment["visual_required"]
+        if visual:
+            # The crop contains the whole task including any diagram and
+            # its choice labels. Never merge diagram text into the last choice.
+            prompt = f"{number}. Sualın orijinal şəklinə baxın."
+            if len(options) < 2:
+                options = [{"id": letter.lower(), "text": letter} for letter in "ABCDE"]
+                warnings.append("Suggested A–E labels only; confirm the actual number of image choices.")
+            else:
+                options = [{"id": o["id"], "text": o["id"].upper()} for o in options]
+            warnings.append("Visual source required: attach the complete question image and verify all choices.")
+        if not prompt:
+            prompt = f"{number}. Sualın orijinal mənbəyini yoxlayın."
+            warnings.append("Source layout requires manual reconstruction.")
+        if len(options) < 2 or any(not o["text"] for o in options):
+            warnings.append("Incomplete choice extraction; repair from original source.")
+        ids = [o["id"] for o in options]
+        if ids and ids != list("abcdef"[:len(ids)]):
+            warnings.append("Non-sequential source option labels; check and repair from original.")
+        payload = {
+            "question_type": "single_choice" if len(options) >= 2 else "short_answer",
+            "prompt": prompt,
+            "payload": {"options": options},
+            "answer_key": {"correct": []},
+            "source_question_number": number,
+            "visual_required": visual,
+            "import_warnings": warnings,
+            "status": "draft",
+        }
+        items.append({"item_type": "question", "page": segment["page"], "sheet": None,
+                      "crop": segment["crop"], "confidence": .55 if warnings else .72, "payload": payload})
+    return items
