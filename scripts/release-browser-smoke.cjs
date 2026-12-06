@@ -309,7 +309,7 @@ async function gotoHydrated(page, path) {
     const memberRow=groups.getByText("History Only @release.history.student",{exact:true}).locator("..");
     await memberRow.getByRole("button",{name:"Add student",exact:true}).click();
     await groups.getByText("Group members (1)",{exact:true}).waitFor({timeout:20000});
-    await groups.getByText("History Only @release.history.student",{exact:true}).locator("..").filter({has:groups.getByRole("button",{name:"Remove",exact:true})}).waitFor({timeout:20000});
+    await groups.getByText("History Only @release.history.student",{exact:true}).locator("..").filter({has:historyPage.getByRole("button",{name:"Remove enrollment",exact:true})}).waitFor({timeout:20000});
     console.log("[ok] scoped taxonomy and student group membership");
     await historyPage.getByTestId("subject-nav-media").click();
     const scopedMedia=historyPage.getByTestId("subject-media-library");

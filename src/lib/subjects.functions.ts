@@ -22,12 +22,33 @@ export const createSubjectTeacher = createServerFn({ method: "POST" }).middlewar
     const { adminClient, randomToken } = await import("./security.server");
     const admin = await adminClient();
     const db = await subjectDb();
+    const existing = await db.from("subject_teachers").select("id,subject,enabled").eq("username",data.username).maybeSingle();
+    if(existing.error){
+      console.error("[subject teacher provisioning] username lookup failed",existing.error.code);
+      throw new Error("Teacher account database is unavailable. Check database migrations and server logs.");
+    }
+    if(existing.data)throw new Error("This teacher username already exists. Use the existing account or choose a different username.");
     const { data: created, error } = await admin.auth.admin.createUser({ email: "subject-" + randomToken(24).toLowerCase() + "@accounts.local", password: data.password, email_confirm: true });
-    if (error || !created.user) throw new Error("Could not create teacher account.");
+    if (error || !created.user) {
+      console.error("[subject teacher provisioning] authentication creation failed",error?.code ?? "missing_user");
+      throw new Error("Could not create teacher login. Check server logs.");
+    }
     const result = await db.rpc("provision_subject_teacher",{p_actor:context.userId,p_auth_user:created.user.id,p_username:data.username,p_name:data.displayName,p_subject:data.subject,p_title:data.title,p_year:data.curriculumYear});
     if (result.error) {
-      await admin.auth.admin.deleteUser(created.user.id);
-      throw new Error("Could not save teacher (username may already exist).");
+      const failure=result.error;
+      // Never delete a login if the atomic RPC has already committed.
+      const check=await db.from("subject_teachers").select("id").eq("auth_user_id",created.user.id).maybeSingle();
+      if(!check.error&&check.data)return {ok:true};
+      if(!check.error){
+        const cleanup=await admin.auth.admin.deleteUser(created.user.id);
+        if(cleanup.error)console.error("[subject teacher provisioning] authentication cleanup failed",cleanup.error.code);
+      }
+      const ref=crypto.randomUUID().slice(0,8);
+      console.error("[subject teacher provisioning]",{ref,code:failure.code,message:failure.message});
+      if(failure.code==="23505")throw new Error("This teacher username already exists. Choose another username.");
+      if(failure.code==="PGRST202"||failure.code==="42883"||failure.code==="42P01"||failure.code==="42703")throw new Error("Teacher database schema is not ready. Apply migrations and restart PostgREST. Reference: "+ref);
+      if(failure.code==="23514")throw new Error("Teacher or workspace settings violate a database constraint. Reference: "+ref);
+      throw new Error("Could not save teacher. Database error "+(failure.code||"unknown")+". Reference: "+ref);
     }
     return { ok: true };
   });
