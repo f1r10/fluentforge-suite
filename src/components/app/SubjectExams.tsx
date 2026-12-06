@@ -1,0 +1,109 @@
+import { useState, useEffect, type FormEvent } from "react";
+import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useI18n } from "@/lib/i18n";
+import type { Answer, SubjectQuestion, TeacherQuestion, SubjectEnrollment } from "@/lib/subjects";
+import { examSummary,questionDistribution,type SubjectExamAttempt,type ExamSession } from "@/lib/subject-exams";
+import { listSubjectExams,publishSubjectExam,startSubjectExam,getSubjectExamSession,saveSubjectExamAnswer,finishSubjectExam,reviewSubjectExamAnswer } from "@/lib/subject-exams.functions";
+
+const field="w-full rounded-md border border-input bg-background p-2 text-sm";
+function parseAnswer(question:SubjectQuestion,form:FormData):Answer {
+  const raw=String(form.get("answer")??"");
+  if(question.kind==="single") return raw==="" ? -1 : Number(raw);
+  if(question.kind==="multi_select") return form.getAll("answer").map(Number);
+  if(question.kind==="chronology") return raw.trim().split(/[\s,]+/).map(x=>/^\d+$/.test(x)?Number(x)-1:-1);
+  return raw;
+}
+function showAnswer(answer:Answer|undefined) {
+  return answer===undefined?"—":Array.isArray(answer)?answer.map(x=>x+1).join(", "):typeof answer==="number"?String(answer+1):answer;
+}
+
+export function SubjectExams({ workspaceId,userId,teacher,questions,roster }:{workspaceId:string;userId:string;teacher:boolean;questions:SubjectQuestion[];roster:SubjectEnrollment[]}) {
+  const {t}=useI18n();
+  const qc=useQueryClient();
+  const [attemptId,setAttemptId]=useState("");
+  const [selected,setSelected]=useState<string[]>([]);
+  const [mode,setMode]=useState<"custom"|"dim_2027">("dim_2027");
+  const prefix=["subject-exams",userId,workspaceId];
+  const list=useQuery({queryKey:prefix,queryFn:()=>listSubjectExams({data:{workspaceId}}),retry:false});
+  const session=useQuery({queryKey:[...prefix,attemptId],queryFn:()=>getSubjectExamSession({data:{workspaceId,attemptId}}),enabled:!teacher&&!!attemptId,retry:false,refetchInterval:10000});
+  const mutation=useMutation({mutationFn:(fn:()=>Promise<unknown>)=>fn(),onSuccess:()=>qc.invalidateQueries({queryKey:prefix})});
+  const run=async(fn:()=>Promise<unknown>)=>{try{await mutation.mutateAsync(fn);return true;}catch{return false;}};
+  const pool=questions.filter(q=>q.active&&q.exam_only);
+  const chosen=selected.map(id=>pool.find(q=>q.id===id)).filter((q):q is SubjectQuestion=>!!q);
+  const dist=questionDistribution(chosen);
+  async function publish(e:FormEvent<HTMLFormElement>) {
+    e.preventDefault();const f=new FormData(e.currentTarget);
+    if(await run(()=>publishSubjectExam({data:{workspaceId,title:String(f.get("title")),mode,duration:Number(f.get("duration")),questionIds:chosen.map(q=>q.id)}}))) setSelected([]);
+  }
+  async function start(examId:string) {
+    await run(async()=>{const r=await startSubjectExam({data:{workspaceId,examId}});setAttemptId(r.attemptId);});
+  }
+  return <section className="space-y-4 rounded-xl border bg-card p-4 md:p-6">
+    <h2 className="text-xl font-semibold">{t("subject_exams")}</h2>
+    <p className="text-sm text-muted-foreground">{t("subject_exam_model_hint")}</p>
+    {list.error&&<p role="alert" className="text-destructive">{list.error.message}</p>}
+    {mutation.error&&<p role="alert" className="text-destructive">{mutation.error.message}</p>}
+    {session.error&&<p role="alert" className="text-destructive">{session.error.message}</p>}
+    {teacher&&<form onSubmit={publish} className="space-y-3 rounded-lg border p-4">
+      <h3 className="font-semibold">{t("subject_exam_create")}</h3>
+      <label className="grid gap-1 text-sm">{t("subject_exam_title")}<Input name="title" required maxLength={150}/></label>
+      <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-sm">{t("subject_exam_mode")}<select className={field} value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="dim_2027">DİM 2027</option><option value="custom">{t("subject_exam_custom")}</option></select></label><label className="grid gap-1 text-sm">{t("subject_exam_minutes")}<Input name="duration" type="number" defaultValue={60} min={1} max={180} required/></label></div>
+      <p className="text-sm font-medium">{chosen.length} / {mode==="dim_2027"?30:60} · {t("subject_single")}: {dist.closed} · {t("subject_exam_coded")}: {dist.coded} · {t("subject_source_written")}: {dist.written}</p>
+      {!pool.length&&<p className="text-sm text-muted-foreground">{t("subject_exam_pool_empty")}</p>}
+      <div className="max-h-80 space-y-1 overflow-y-auto">{pool.map(q=><label key={q.id} className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={selected.includes(q.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,q.id]:old.filter(x=>x!==q.id))}/><span>{t("subject_"+q.kind)} · {q.topic} · {q.prompt}</span></label>)}</div>
+      <Button disabled={mutation.isPending||!chosen.length||chosen.length>60||(mode==="dim_2027"&&(dist.closed!==22||dist.coded!==5||dist.written!==3))}>{t("subject_exam_create")}</Button>
+    </form>}
+    {!teacher&&session.data&&<ExamTaking key={session.data.attempt.id} session={session.data} busy={mutation.isPending} save={(questionId,answer)=>run(()=>saveSubjectExamAnswer({data:{workspaceId,attemptId,questionId,answer}}))} finish={()=>run(()=>finishSubjectExam({data:{workspaceId,attemptId}}))} close={()=>setAttemptId("")}/>}
+    {list.data?.exams.map(exam=>{
+      const attempts=list.data.attempts.filter(a=>a.exam_id===exam.id);
+      const mine=attempts[0];
+      return <article key={exam.id} className="space-y-2 rounded-lg border p-4">
+        <h3 className="font-semibold">{exam.title}</h3><p className="text-sm text-muted-foreground">{exam.mode==="dim_2027"?"DİM 2027":t("subject_exam_custom")} · {exam.question_ids.length} · {exam.duration_minutes} {t("subject_exam_minutes")}</p>
+        {!teacher&&<Button disabled={mutation.isPending} onClick={()=>mine?setAttemptId(mine.id):void start(exam.id)}>{t(mine?mine.submitted_at?"subject_exam_result":"subject_exam_resume":"subject_exam_start")}</Button>}
+        {teacher&&attempts.map(a=><ExamReview key={a.id} attempt={a} count={exam.question_ids.length} questions={questions as TeacherQuestion[]} name={roster.find(r=>r.student_id===a.student_id)?.students?.username} busy={mutation.isPending} review={(questionId,score,feedback)=>run(()=>reviewSubjectExamAnswer({data:{workspaceId,attemptId:a.id,questionId,score,feedback}}))}/>)}
+      </article>;
+    })}
+    {list.data&&!list.data.exams.length&&<p className="text-sm text-muted-foreground">{t("subject_exam_empty")}</p>}
+  </section>;
+}
+function ExamTaking({session,busy,save,finish,close}:{session:ExamSession;busy:boolean;save:(id:string,answer:Answer)=>Promise<boolean>;finish:()=>Promise<boolean>;close:()=>void}) {
+  const {t}=useI18n();
+  const [index,setIndex]=useState(0);
+  const [clock,setClock]=useState(()=>Date.now());
+  const [confirm,setConfirm]=useState(false);
+  useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(timer);},[]);
+  const attempt=session.attempt;
+  const seconds=Math.max(0,Math.ceil((Date.parse(attempt.deadline_at)-clock)/1000));
+  const summary=examSummary(attempt,session.questions.length);
+  const question=session.questions[index];
+  const ended=!!attempt.submitted_at;
+  return <div className="space-y-4 rounded-xl border-2 border-primary/30 bg-background p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{session.exam.title}</h3><span className="font-mono text-lg tabular-nums">{ended?t("subject_exam_result"):Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0")}</span><Button variant="outline" size="sm" onClick={close}>{t("subject_exam_close")}</Button></div>
+    <p className="text-sm">{t("subject_exam_saved")}: {summary.answered}/{summary.total}</p>
+    {ended?<div className="space-y-3"><p className="text-xl font-semibold">{summary.score}/{summary.total} · {t("subject_pending")}: {summary.pending}</p><p className="text-sm text-muted-foreground">{t("subject_demo_hint")}</p>{session.questions.map((q,i)=><div key={q.id} className="border-t pt-2 text-sm"><p>{i+1}. {q.prompt}</p><p>{t("subject_answer")}: {showAnswer(attempt.answers[q.id])}</p><p>{attempt.grades[q.id]===null?t("subject_pending"):String(attempt.grades[q.id]??0)+"/1"}</p>{attempt.feedback[q.id]&&<p className="whitespace-pre-wrap">{attempt.feedback[q.id]}</p>}</div>)}</div>:<>
+      <div className="flex flex-wrap gap-1">{session.questions.map((q,i)=><Button key={q.id} type="button" size="sm" variant={i===index?"default":attempt.answers[q.id]!==undefined?"secondary":"outline"} onClick={()=>{setIndex(i);setConfirm(false);}}>{i+1}</Button>)}</div>
+      {seconds===0?<p role="status" className="text-destructive">{t("subject_exam_expired")}</p>:question&&<ExamAnswer key={question.id} question={question} previous={attempt.answers[question.id]} busy={busy} save={async(answer)=>{if(await save(question.id,answer))setIndex(i=>Math.min(i+1,session.questions.length-1));}}/>}
+      {confirm?<div className="flex flex-wrap gap-2"><p className="w-full text-sm">{t("subject_exam_confirm")}</p><Button disabled={busy} onClick={()=>void finish()}>{t("subject_exam_finish")}</Button><Button variant="outline" onClick={()=>setConfirm(false)}>{t("subject_exam_cancel")}</Button></div>:<Button variant="outline" disabled={busy} onClick={()=>setConfirm(true)}>{t("subject_exam_finish")}</Button>}
+    </>}
+  </div>;
+}
+function ExamAnswer({question,previous,busy,save}:{question:SubjectQuestion;previous:Answer|undefined;busy:boolean;save:(answer:Answer)=>Promise<void>}) {
+  const {t}=useI18n();
+  return <form className="space-y-3" onSubmit={e=>{e.preventDefault();void save(parseAnswer(question,new FormData(e.currentTarget)));}}>
+    <p className="text-xs text-muted-foreground">{question.topic} · {t("subject_"+question.kind)}</p>
+    {question.source_text&&<blockquote className="whitespace-pre-wrap rounded border-l-4 border-primary bg-muted p-3">{question.source_text}<footer className="mt-2 text-xs">{question.source_reference}</footer></blockquote>}
+    <p className="whitespace-pre-wrap font-semibold">{question.prompt}</p>
+    {question.kind==="single"||question.kind==="multi_select"?<fieldset className="space-y-2">{question.options.map((o,i)=><label className="flex items-center gap-2 rounded border p-2" key={i}><input name="answer" value={i} type={question.kind==="single"?"radio":"checkbox"} required={question.kind==="single"} defaultChecked={Array.isArray(previous)?previous.includes(i):previous===i}/>{o}</label>)}</fieldset>:question.kind==="chronology"?<><ol className="list-decimal pl-6">{question.options.map((o,i)=><li key={i}>{o}</li>)}</ol><label className="grid gap-1 text-sm">{t("subject_order_hint")}<Input name="answer" required defaultValue={Array.isArray(previous)?previous.map(x=>x+1).join(" "):""}/></label></>:<Textarea name="answer" required rows={6} maxLength={5000} defaultValue={typeof previous==="string"?previous:""}/>}
+    <Button disabled={busy}>{t("subject_exam_save_next")}</Button>
+  </form>;
+}
+function ExamReview({attempt,count,questions,name,busy,review}:{attempt:SubjectExamAttempt;count:number;questions:TeacherQuestion[];name?:string;busy:boolean;review:(questionId:string,score:0|0.5|1,feedback:string)=>Promise<boolean>}) {
+  const {t}=useI18n();
+  const s=examSummary(attempt,count);
+  return <details className="border-t pt-2 text-sm"><summary className="cursor-pointer font-medium">{name??attempt.student_id} · {attempt.submitted_at?s.score+"/"+count:t("subject_exam_in_progress")} · {t("subject_pending")}: {s.pending}</summary>
+    {attempt.submitted_at&&Object.entries(attempt.grades).filter(([,grade])=>grade===null).map(([id])=>{const q=questions.find(item=>item.id===id);return <form key={id} className="my-2 space-y-2 rounded bg-muted p-3" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void review(id,Number(f.get("score")) as 0|0.5|1,String(f.get("feedback")));}}><p className="font-semibold">{q?.prompt??id}</p><p className="whitespace-pre-wrap">{t("subject_answer")}: {showAnswer(attempt.answers[id])}</p>{q&&<p>{t("subject_key")}: {showAnswer(q.answer_key)}</p>}<label className="grid gap-1">{t("subject_review_score")}<select name="score" className={field}><option value="0">0</option><option value="0.5">0.5</option><option value="1">1</option></select></label><Textarea name="feedback" aria-label={t("subject_feedback")} required maxLength={5000}/><Button disabled={busy}>{t("subject_review")}</Button></form>;})}
+  </details>;
+}

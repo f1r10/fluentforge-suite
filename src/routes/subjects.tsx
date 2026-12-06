@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { getSubjectHome, createSubjectTeacher, setSubjectTeacherEnabled, createSubjectWorkspace, enrollSubjectStudent, getSubjectWorkspace, publishSubjectQuestion, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer } from "@/lib/subjects.functions";
 import { endMySession } from "@/lib/student.functions";
+import { SubjectExams } from "@/components/app/SubjectExams";
 import { HISTORY_PROGRAM, SUBJECTS, type Answer, type SubjectQuestion, type TeacherQuestion, type Workspace, type SubjectTeacher, type SubjectAttempt, type SubjectEnrollment } from "@/lib/subjects";
 
 export const Route = createFileRoute("/subjects")({
@@ -83,6 +84,7 @@ function SubjectPortal() {
       {detail.isFetching && workspace && <p role="status" className="text-sm text-muted-foreground">{t("loading")}</p>}
       {detail.error && <p role="alert" className="text-destructive">{detail.error.message}</p>}
       {workspace && detail.data && (detail.data.role === "student" ? <StudentWorkspace key={workspace.id} workspace={workspace} questions={detail.data.questions} attempts={detail.data.attempts} run={run} busy={mutation.isPending} /> : <TeacherWorkspace key={workspace.id} workspace={workspace} questions={detail.data.questions as TeacherQuestion[]} attempts={detail.data.attempts} roster={detail.data.roster} owner={detail.data.role === "owner"} run={run} busy={mutation.isPending} />)}
+      {workspace && detail.data && <SubjectExams key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={detail.data.role!=="student"} questions={detail.data.questions} roster={detail.data.roster} />}
     </main>
   </div>;
 }
