@@ -133,7 +133,7 @@ function QuestionForm({ workspace, run, busy }: { workspace: Workspace; run: Run
     const answer = kind === "source_written" ? raw : kind === "single" ? (/^\d+$/.test(raw.trim()) ? Number(raw.trim()) - 1 : -1) : parseOrder(raw);
     if (await run(() => publishSubjectQuestion({ data: { workspaceId: workspace.id, strand: text(f, "strand") === "world_history" ? "world_history" : "az_history", topic: text(f, "topic"), kind, prompt: text(f, "prompt"), sourceText: text(f, "source"), sourceReference: text(f, "reference"), options, answer, explanation: text(f, "explanation"), examOnly: f.get("examOnly") === "on" } }))) target.reset();
   }
-  return <form className="grid gap-3" onSubmit={submit}>
+  return <form data-testid="subject-question-form" className="grid gap-3" onSubmit={submit}>
     <p className="text-sm text-muted-foreground">{t("subject_publish_note")}</p>
     <div className="grid gap-3 md:grid-cols-3">
       <Field label={t("subject_history")}><select name="strand" className={fieldClass}><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></select></Field>
@@ -213,7 +213,7 @@ function StudentQuestion({ workspace, question, run, busy }: { workspace: Worksp
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const f = new FormData(e.currentTarget);
     const raw = text(f, "answer");
-    const answer = question.kind === "single" ? Number(raw) : question.kind === "chronology" ? parseOrder(raw) : question.kind === "multi_select" ? f.getAll("answer").map(Number) : raw;
+    const answer = question.kind === "single" ? (raw === "" ? -1 : Number(raw)) : question.kind === "chronology" ? parseOrder(raw) : question.kind === "multi_select" ? f.getAll("answer").map(Number) : raw;
     await run(async () => { const response = await submitSubjectAnswer({ data: { workspaceId: workspace.id, questionId: question.id, answer } }); setResult(response); return response; });
   }
   return <form onSubmit={submit} className="space-y-4 rounded-lg border bg-background p-4">

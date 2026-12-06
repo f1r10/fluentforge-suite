@@ -41,7 +41,7 @@ export function SubjectExams({ workspaceId,userId,teacher,questions,roster }:{wo
   async function start(examId:string) {
     await run(async()=>{const r=await startSubjectExam({data:{workspaceId,examId}});setAttemptId(r.attemptId);});
   }
-  return <section className="space-y-4 rounded-xl border bg-card p-4 md:p-6">
+  return <section data-testid="subject-exams" className="space-y-4 rounded-xl border bg-card p-4 md:p-6">
     <h2 className="text-xl font-semibold">{t("subject_exams")}</h2>
     <p className="text-sm text-muted-foreground">{t("subject_exam_model_hint")}</p>
     {list.error&&<p role="alert" className="text-destructive">{list.error.message}</p>}
@@ -56,7 +56,7 @@ export function SubjectExams({ workspaceId,userId,teacher,questions,roster }:{wo
       <div className="max-h-80 space-y-1 overflow-y-auto">{pool.map(q=><label key={q.id} className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={selected.includes(q.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,q.id]:old.filter(x=>x!==q.id))}/><span>{t("subject_"+q.kind)} · {q.topic} · {q.prompt}</span></label>)}</div>
       <Button disabled={mutation.isPending||!chosen.length||chosen.length>60||(mode==="dim_2027"&&(dist.closed!==22||dist.coded!==5||dist.written!==3))}>{t("subject_exam_create")}</Button>
     </form>}
-    {!teacher&&session.data&&<ExamTaking key={session.data.attempt.id} session={session.data} busy={mutation.isPending} save={(questionId,answer)=>run(()=>saveSubjectExamAnswer({data:{workspaceId,attemptId,questionId,answer}}))} finish={()=>run(()=>finishSubjectExam({data:{workspaceId,attemptId}}))} close={()=>setAttemptId("")}/>}
+    {!teacher&&session.data&&<ExamTaking key={session.data.attempt.id} session={session.data} clockOffset={Date.parse(session.data.serverTime)-session.dataUpdatedAt} busy={mutation.isPending} save={(questionId,answer)=>run(()=>saveSubjectExamAnswer({data:{workspaceId,attemptId,questionId,answer}}))} finish={()=>run(()=>finishSubjectExam({data:{workspaceId,attemptId}}))} close={()=>setAttemptId("")}/>}
     {list.data?.exams.map(exam=>{
       const attempts=list.data.attempts.filter(a=>a.exam_id===exam.id);
       const mine=attempts[0];
@@ -69,18 +69,18 @@ export function SubjectExams({ workspaceId,userId,teacher,questions,roster }:{wo
     {list.data&&!list.data.exams.length&&<p className="text-sm text-muted-foreground">{t("subject_exam_empty")}</p>}
   </section>;
 }
-function ExamTaking({session,busy,save,finish,close}:{session:ExamSession;busy:boolean;save:(id:string,answer:Answer)=>Promise<boolean>;finish:()=>Promise<boolean>;close:()=>void}) {
+function ExamTaking({session,clockOffset,busy,save,finish,close}:{session:ExamSession;clockOffset:number;busy:boolean;save:(id:string,answer:Answer)=>Promise<boolean>;finish:()=>Promise<boolean>;close:()=>void}) {
   const {t}=useI18n();
   const [index,setIndex]=useState(0);
   const [clock,setClock]=useState(()=>Date.now());
   const [confirm,setConfirm]=useState(false);
   useEffect(()=>{const timer=setInterval(()=>setClock(Date.now()),1000);return()=>clearInterval(timer);},[]);
   const attempt=session.attempt;
-  const seconds=Math.max(0,Math.ceil((Date.parse(attempt.deadline_at)-clock)/1000));
+  const seconds=Math.max(0,Math.ceil((Date.parse(attempt.deadline_at)-clock-clockOffset)/1000));
   const summary=examSummary(attempt,session.questions.length);
   const question=session.questions[index];
   const ended=!!attempt.submitted_at;
-  return <div className="space-y-4 rounded-xl border-2 border-primary/30 bg-background p-4">
+  return <div data-testid="subject-exam-session" className="space-y-4 rounded-xl border-2 border-primary/30 bg-background p-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold">{session.exam.title}</h3><span className="font-mono text-lg tabular-nums">{ended?t("subject_exam_result"):Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0")}</span><Button variant="outline" size="sm" onClick={close}>{t("subject_exam_close")}</Button></div>
     <p className="text-sm">{t("subject_exam_saved")}: {summary.answered}/{summary.total}</p>
     {ended?<div className="space-y-3"><p className="text-xl font-semibold">{summary.score}/{summary.total} · {t("subject_pending")}: {summary.pending}</p><p className="text-sm text-muted-foreground">{t("subject_demo_hint")}</p>{session.questions.map((q,i)=><div key={q.id} className="border-t pt-2 text-sm"><p>{i+1}. {q.prompt}</p><p>{t("subject_answer")}: {showAnswer(attempt.answers[q.id])}</p><p>{attempt.grades[q.id]===null?t("subject_pending"):String(attempt.grades[q.id]??0)+"/1"}</p>{attempt.feedback[q.id]&&<p className="whitespace-pre-wrap">{attempt.feedback[q.id]}</p>}</div>)}</div>:<>

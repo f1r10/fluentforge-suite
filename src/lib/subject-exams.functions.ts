@@ -7,6 +7,11 @@ import { examSchema, type SubjectExam, type SubjectExamAttempt, type ExamSession
 const id = z.string().uuid();
 const workspace = z.object({ workspaceId: id });
 const attemptInput = workspace.extend({ attemptId: id });
+function attemptRow(data: unknown): SubjectExamAttempt {
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== "object" || !("id" in row)) throw new Error("Attempt unavailable");
+  return row as SubjectExamAttempt;
+}
 const publicQuestions = "id,workspace_id,strand,topic,kind,prompt,source_text,source_reference,options,active,exam_only";
 
 export const listSubjectExams = createServerFn({ method: "GET" }).middleware([requireSupabaseAuth])
@@ -16,6 +21,10 @@ export const listSubjectExams = createServerFn({ method: "GET" }).middleware([re
     const { db, actor } = await scopedWorkspace(context, data.workspaceId);
     let exams = db.from("subject_exams").select("*").eq("workspace_id",data.workspaceId).order("created_at",{ascending:false}).limit(100);
     let attempts = db.from("subject_exam_attempts").select("*").eq("workspace_id",data.workspaceId).order("started_at",{ascending:false}).limit(200);
+    if(actor.role !== "student") {
+      const expired = await db.rpc("subject_exam_finalize_overdue", {p_workspace:data.workspaceId});
+      if(expired.error) throw new Error(expired.error.message);
+    }
     if(actor.role === "student") {
       exams = exams.eq("active",true);
       attempts = attempts.eq("student_id",actor.studentId);
@@ -43,10 +52,10 @@ export const startSubjectExam = createServerFn({ method:"POST" }).middleware([re
     if(actor.role!=="student") throw new Error("Forbidden");
     const r=await db.rpc("subject_exam_start",{p_workspace:data.workspaceId,p_exam:data.examId,p_student:actor.studentId});
     if(r.error || !r.data) throw new Error(r.error?.message ?? "Could not start exam");
-    return {attemptId:(r.data as SubjectExamAttempt).id};
+    return {attemptId:attemptRow(r.data).id};
   });
 
-export const getSubjectExamSession = createServerFn({ method:"GET" }).middleware([requireSupabaseAuth])
+export const getSubjectExamSession = createServerFn({ method:"POST" }).middleware([requireSupabaseAuth])
   .inputValidator(d=>attemptInput.parse(d))
   .handler(async ({context,data}):Promise<ExamSession>=>{
     const {scopedWorkspace}=await import("./subjects.server");
@@ -54,7 +63,7 @@ export const getSubjectExamSession = createServerFn({ method:"GET" }).middleware
     if(actor.role!=="student") throw new Error("Forbidden");
     const r=await db.rpc("subject_exam_finish",{p_workspace:data.workspaceId,p_attempt:data.attemptId,p_student:actor.studentId,p_only_expired:true});
     if(r.error || !r.data) throw new Error("Attempt unavailable");
-    const attempt=r.data as SubjectExamAttempt;
+    const attempt=attemptRow(r.data);
     const ex=await db.from("subject_exams").select("*").eq("workspace_id",data.workspaceId).eq("id",attempt.exam_id).single();
     if(ex.error || !ex.data) throw new Error("Exam unavailable");
     const exam=ex.data as SubjectExam;

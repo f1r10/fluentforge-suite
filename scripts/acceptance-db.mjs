@@ -63,6 +63,8 @@ async function verifySchemaSecurity() {
     "subject_enrollments",
     "subject_questions",
     "subject_attempts",
+    "subject_exams",
+    "subject_exam_attempts",
   ];
   const rlsRows = await sql`
     select c.relname as table_name, c.relrowsecurity as enabled
@@ -97,6 +99,11 @@ async function verifySchemaSecurity() {
     "record_lesson_step_grade",
     "restore_lesson_revision_rows",
     "restore_event_batch",
+    "subject_exam_start",
+    "subject_exam_save",
+    "subject_exam_finish",
+    "subject_exam_review",
+    "subject_exam_finalize_overdue",
   ];
   const functionRows = await sql`
     select
@@ -812,7 +819,7 @@ END $test$;`);
 }
 
 async function verifySubjectIsolation() {
-  const subjectTables = ["subject_teachers", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts"];
+  const subjectTables = ["subject_teachers", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts"];
   const privileges = await sql`
     select table_name,
       has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,
@@ -875,8 +882,88 @@ END $subject_test$;`);
   }
 }
 
+async function verifySubjectExams() {
+  await sql.unsafe("begin");
+  try {
+    await sql.unsafe(`DO $exam_test$
+DECLARE
+  t uuid;
+  w uuid;
+  s uuid;
+  s2 uuid;
+  q1 uuid;
+  q2 uuid;
+  q3 uuid;
+  ex uuid;
+  a public.subject_exam_attempts;
+  b public.subject_exam_attempts;
+  blocked boolean;
+  suffix text := substring(replace(gen_random_uuid()::text, '-', '') from 1 for 12);
+BEGIN
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES (gen_random_uuid(),'exam-t-'||suffix,'Teacher') RETURNING id INTO t;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES ('history','Exam',t,2027) RETURNING id INTO w;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES ('Exam','A','exam-a-'||suffix,'active','az') RETURNING id INTO s;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES ('Exam','B','exam-b-'||suffix,'active','az') RETURNING id INTO s2;
+  INSERT INTO public.subject_enrollments(workspace_id,student_id) VALUES (w,s),(w,s2);
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only)
+    VALUES(w,'az_history','Test','single','Test','["A","B"]'::jsonb,'0'::jsonb,true) RETURNING id INTO q1;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only)
+    VALUES(w,'az_history','Test','multi_select','Test','["A","B","C"]'::jsonb,'[0,2]'::jsonb,true) RETURNING id INTO q2;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,source_text,options,answer_key,exam_only)
+    VALUES(w,'az_history','Test','source_written','Test','Source','[]'::jsonb,'"Rubric"'::jsonb,true) RETURNING id INTO q3;
+  blocked := false;
+  BEGIN INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES(w,q1,s,'0'::jsonb,1);
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Protected exam question allowed in practice'; END IF;
+  blocked := false;
+  BEGIN INSERT INTO public.subject_exams(workspace_id,title,mode,duration_minutes,question_ids) VALUES(w,'Invalid','dim_2027',10,array[q1,q2,q3]);
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Invalid DIM distribution accepted'; END IF;
+  INSERT INTO public.subject_exams(workspace_id,title,mode,duration_minutes,question_ids) VALUES(w,'Valid','custom',10,array[q1,q2,q3]) RETURNING id INTO ex;
+  a := public.subject_exam_start(w,ex,s);
+  b := public.subject_exam_start(w,ex,s);
+  IF a.id <> b.id OR a.deadline_at <> b.deadline_at THEN RAISE EXCEPTION 'Restart reset timer or created another attempt'; END IF;
+  blocked := false;
+  BEGIN PERFORM public.subject_exam_save(w,a.id,s2,q1,'0'::jsonb);
+  EXCEPTION WHEN raise_exception THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Cross-student save accepted'; END IF;
+  blocked := false;
+  BEGIN PERFORM public.subject_exam_save(w,a.id,s,q2,'[0,0]'::jsonb);
+  EXCEPTION WHEN raise_exception THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Duplicate selections accepted'; END IF;
+  PERFORM public.subject_exam_save(w,a.id,s,q1,'0'::jsonb);
+  PERFORM public.subject_exam_save(w,a.id,s,q2,'[2,0]'::jsonb);
+  PERFORM public.subject_exam_save(w,a.id,s,q3,'"Response"'::jsonb);
+  b := public.subject_exam_finish(w,a.id,s,true);
+  IF b.submitted_at IS NOT NULL THEN RAISE EXCEPTION 'Expiry check submitted early'; END IF;
+  b := public.subject_exam_finish(w,a.id,s,false);
+  IF b.grades -> q1::text <> '1'::jsonb OR b.grades -> q2::text <> '1'::jsonb OR b.grades -> q3::text <> 'null'::jsonb THEN
+    RAISE EXCEPTION 'Automatic exam grading failed';
+  END IF;
+  PERFORM public.subject_exam_review(w,a.id,q3,0.5,'Review');
+  b := public.subject_exam_finish(w,a.id,s,false);
+  IF b.grades -> q3::text <> '0.5'::jsonb THEN RAISE EXCEPTION 'Review was lost on repeated submission'; END IF;
+  blocked := false;
+  BEGIN PERFORM public.subject_exam_save(w,a.id,s,q1,'1'::jsonb);
+  EXCEPTION WHEN raise_exception THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Submitted attempt editable'; END IF;
+  b := public.subject_exam_start(w,ex,s2);
+  UPDATE public.subject_exam_attempts SET started_at=now()-interval '11 minutes',deadline_at=now()-interval '1 minute' WHERE id=b.id;
+  blocked := false;
+  BEGIN PERFORM public.subject_exam_save(w,b.id,s2,q1,'0'::jsonb);
+  EXCEPTION WHEN raise_exception THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Late answer accepted'; END IF;
+  IF public.subject_exam_finalize_overdue(w)<>1 THEN RAISE EXCEPTION 'Overdue exam not finalized'; END IF;
+  SELECT * INTO b FROM public.subject_exam_attempts WHERE id=b.id;
+  IF b.submitted_at IS NULL OR b.grades -> q1::text <> '0'::jsonb THEN RAISE EXCEPTION 'Expiry grading failed'; END IF;
+END $exam_test$;`);
+    pass("Timed subject exams: protected bank, timer, scoped saves, grading, review and expiry");
+  } finally { await sql.unsafe("rollback"); }
+}
+
 try {
   await verifySchemaSecurity();
+  await verifySubjectExams();
   await verifySubjectIsolation();
   await verifyIdempotentEventRestore();
   await verifyLessonRestoreRpc();
