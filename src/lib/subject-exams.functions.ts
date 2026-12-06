@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { answerSchema, type SubjectQuestion } from "./subjects";
+import { answerSchema, type SubjectQuestion, type TeacherQuestion } from "./subjects";
 import { examSchema, type SubjectExam, type SubjectExamAttempt, type ExamSession } from "./subject-exams";
 
 const id = z.string().uuid();
@@ -31,7 +31,19 @@ export const listSubjectExams = createServerFn({ method: "GET" }).middleware([re
     }
     const [e,a] = await Promise.all([exams,attempts]);
     if(e.error || a.error) throw new Error("Could not load exams");
-    return { exams:(e.data ?? []) as SubjectExam[], attempts:(a.data ?? []) as SubjectExamAttempt[] };
+    const examRows=(e.data??[]) as SubjectExam[];
+    const attemptRows=(a.data??[]) as SubjectExamAttempt[];
+    const reviewQuestions:TeacherQuestion[]=[];
+    if(actor.role!=="student"){
+      const used=new Set(attemptRows.map(a=>a.exam_id));
+      const ids=[...new Set(examRows.filter(ex=>used.has(ex.id)).flatMap(ex=>ex.question_ids))];
+      for(let i=0;i<ids.length;i+=40){
+        const q=await db.from("subject_questions").select("*").eq("workspace_id",data.workspaceId).in("id",ids.slice(i,i+40));
+        if(q.error)throw new Error(q.error.message);
+        reviewQuestions.push(...(q.data??[]) as TeacherQuestion[]);
+      }
+    }
+    return {exams:examRows,attempts:attemptRows,reviewQuestions};
   });
 
 export const publishSubjectExam = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])

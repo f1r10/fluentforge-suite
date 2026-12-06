@@ -1,10 +1,11 @@
-import { useState, useEffect, type FormEvent } from "react";
+import { useState, useEffect, useDeferredValue, type FormEvent } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
 import type { Answer, SubjectQuestion, TeacherQuestion, SubjectEnrollment } from "@/lib/subjects";
+import {listSubjectQuestions} from "@/lib/subjects.functions";
 import { examSummary,questionDistribution,type SubjectExamAttempt,type ExamSession } from "@/lib/subject-exams";
 import { listSubjectExams,publishSubjectExam,startSubjectExam,getSubjectExamSession,saveSubjectExamAnswer,finishSubjectExam,reviewSubjectExamAnswer } from "@/lib/subject-exams.functions";
 
@@ -24,15 +25,18 @@ export function SubjectExams({ workspaceId,userId,teacher,questions,roster,subje
   const {t}=useI18n();
   const qc=useQueryClient();
   const [attemptId,setAttemptId]=useState("");
-  const [selected,setSelected]=useState<string[]>([]);
+  const [selected,setSelected]=useState<SubjectQuestion[]>([]);
+  const [poolSearch,setPoolSearch]=useState("");const [poolPage,setPoolPage]=useState(0);
+  const search=useDeferredValue(poolSearch);
   const [mode,setMode]=useState<"custom"|"dim_2027">(subject==="history"?"dim_2027":"custom");
   const prefix=["subject-exams",userId,workspaceId];
   const list=useQuery({queryKey:prefix,queryFn:()=>listSubjectExams({data:{workspaceId}}),retry:false});
   const session=useQuery({queryKey:[...prefix,attemptId],queryFn:()=>getSubjectExamSession({data:{workspaceId,attemptId}}),enabled:!teacher&&!!attemptId,retry:false,refetchInterval:10000});
   const mutation=useMutation({mutationFn:(fn:()=>Promise<unknown>)=>fn(),onSuccess:()=>qc.invalidateQueries({queryKey:prefix})});
   const run=async(fn:()=>Promise<unknown>)=>{try{await mutation.mutateAsync(fn);return true;}catch{return false;}};
-  const pool=questions.filter(q=>q.active&&q.exam_only);
-  const chosen=selected.map(id=>pool.find(q=>q.id===id)).filter((q):q is SubjectQuestion=>!!q);
+  const poolQuery=useQuery({queryKey:["subjects",workspaceId,"exam-pool",poolPage,search],queryFn:()=>listSubjectQuestions({data:{workspaceId,page:poolPage,search,section:"exam_pool"}}),enabled:teacher,retry:false});
+  const pool=poolQuery.data?.rows??[];
+  const chosen=selected;
   const dist=questionDistribution(chosen);
   async function publish(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();const f=new FormData(e.currentTarget);
@@ -52,8 +56,12 @@ export function SubjectExams({ workspaceId,userId,teacher,questions,roster,subje
       <label className="grid gap-1 text-sm">{t("subject_exam_title")}<Input name="title" required maxLength={150}/></label>
       <div className="grid gap-3 sm:grid-cols-2"><label className="grid gap-1 text-sm">{t("subject_exam_mode")}<select className={field} value={mode} onChange={e=>setMode(e.target.value as typeof mode)}>{subject==="history"&&<option value="dim_2027">DİM 2027</option>}<option value="custom">{t("subject_exam_custom")}</option></select></label><label className="grid gap-1 text-sm">{t("subject_exam_minutes")}<Input name="duration" type="number" defaultValue={60} min={1} max={180} required/></label></div>
       <p className="text-sm font-medium">{chosen.length} / {mode==="dim_2027"?30:60} · {t("subject_single")}: {dist.closed} · {t("subject_exam_coded")}: {dist.coded} · {t("subject_source_written")}: {dist.written}</p>
-      {!pool.length&&<p className="text-sm text-muted-foreground">{t("subject_exam_pool_empty")}</p>}
-      <div className="max-h-80 space-y-1 overflow-y-auto">{pool.map(q=><label key={q.id} className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={selected.includes(q.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,q.id]:old.filter(x=>x!==q.id))}/><span>{t("subject_"+q.kind)} · {q.topic} · {q.prompt}</span></label>)}</div>
+      <Input value={poolSearch} onChange={e=>{setPoolSearch(e.target.value);setPoolPage(0);}} placeholder={t("subject_filter")}/>
+      {poolQuery.error&&<p role="alert" className="text-destructive">{poolQuery.error.message}</p>}{poolQuery.isFetching&&<p role="status">{t("loading")}</p>}
+      {!pool.length&&!poolQuery.isFetching&&<p className="text-sm text-muted-foreground">{t("subject_exam_pool_empty")}</p>}
+      <div className="max-h-80 space-y-1 overflow-y-auto">{pool.map(q=><label key={q.id} className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={selected.some(x=>x.id===q.id)} onChange={e=>setSelected(old=>e.target.checked?(old.length<60?[...old,q]:old):old.filter(x=>x.id!==q.id))}/><span>{t("subject_"+q.kind)} · {q.topic} · {q.prompt}</span></label>)}</div>
+      <div className="flex items-center justify-between gap-2"><Button type="button" variant="outline" size="sm" disabled={!poolPage} onClick={()=>setPoolPage(p=>Math.max(0,p-1))}>{t("subject_page_previous")}</Button><span className="text-sm">{poolPage+1} / {Math.max(1,Math.ceil((poolQuery.data?.total??0)/(poolQuery.data?.pageSize??30)))}</span><Button type="button" variant="outline" size="sm" disabled={(poolPage+1)*(poolQuery.data?.pageSize??30)>=(poolQuery.data?.total??0)} onClick={()=>setPoolPage(p=>p+1)}>{t("subject_page_next")}</Button></div>
+      {chosen.length>0&&<div className="space-y-1 rounded border p-2"><p className="text-sm font-semibold">{t("subject_import_selected")}: {chosen.length}</p>{chosen.map((q,i)=><div key={q.id} className="flex gap-2 items-center text-xs"><span className="flex-1">{i+1}. {q.prompt}</span><Button type="button" size="sm" variant="ghost" disabled={i===0} onClick={()=>setSelected(old=>{const next=[...old];[next[i-1],next[i]]=[next[i]!,next[i-1]!];return next;})}>↑</Button><Button type="button" size="sm" variant="ghost" onClick={()=>setSelected(old=>old.filter(x=>x.id!==q.id))}>×</Button></div>)}</div>}
       <Button disabled={mutation.isPending||!chosen.length||chosen.length>60||(mode==="dim_2027"&&(dist.closed!==22||dist.coded!==5||dist.written!==3))}>{t("subject_exam_create")}</Button>
     </form>}
     {!teacher&&session.data&&<ExamTaking key={session.data.attempt.id} session={session.data} clockOffset={Date.parse(session.data.serverTime)-session.dataUpdatedAt} busy={mutation.isPending} save={(questionId,answer)=>run(()=>saveSubjectExamAnswer({data:{workspaceId,attemptId,questionId,answer}}))} finish={()=>run(()=>finishSubjectExam({data:{workspaceId,attemptId}}))} close={()=>setAttemptId("")}/>}
@@ -63,7 +71,7 @@ export function SubjectExams({ workspaceId,userId,teacher,questions,roster,subje
       return <article key={exam.id} className="space-y-2 rounded-lg border p-4">
         <h3 className="font-semibold">{exam.title}</h3><p className="text-sm text-muted-foreground">{exam.mode==="dim_2027"?"DİM 2027":t("subject_exam_custom")} · {exam.question_ids.length} · {exam.duration_minutes} {t("subject_exam_minutes")}</p>
         {!teacher&&<Button disabled={mutation.isPending} onClick={()=>mine?setAttemptId(mine.id):void start(exam.id)}>{t(mine?mine.submitted_at?"subject_exam_result":"subject_exam_resume":"subject_exam_start")}</Button>}
-        {teacher&&attempts.map(a=><ExamReview key={a.id} attempt={a} count={exam.question_ids.length} questions={questions as TeacherQuestion[]} name={roster.find(r=>r.student_id===a.student_id)?.students?.username} busy={mutation.isPending} review={(questionId,score,feedback)=>run(()=>reviewSubjectExamAnswer({data:{workspaceId,attemptId:a.id,questionId,score,feedback}}))}/>)}
+        {teacher&&attempts.map(a=><ExamReview key={a.id} attempt={a} count={exam.question_ids.length} questions={(list.data?.reviewQuestions??questions) as TeacherQuestion[]} name={roster.find(r=>r.student_id===a.student_id)?.students?.username} busy={mutation.isPending} review={(questionId,score,feedback)=>run(()=>reviewSubjectExamAnswer({data:{workspaceId,attemptId:a.id,questionId,score,feedback}}))}/>)}
       </article>;
     })}
     {list.data&&!list.data.exams.length&&<p className="text-sm text-muted-foreground">{t("subject_exam_empty")}</p>}

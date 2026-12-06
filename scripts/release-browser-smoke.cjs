@@ -340,7 +340,8 @@ async function gotoHydrated(page, path) {
     await historyStudentPage.locator('form button[type="submit"]').click();
     await expectPath(historyStudentPage,"**/history","history student signs in using subject key");
     await historyStudentPage.getByTestId("subject-nav-questions").click();
-    await historyStudentPage.getByText("History practice fixture",{exact:true}).first().waitFor({timeout:20000});
+    await historyStudentPage.getByRole("textbox",{name:"Filter topics",exact:true}).fill("History practice fixture");
+    await historyStudentPage.getByTestId("subject-practice-question").getByText("History practice fixture",{exact:true}).waitFor({timeout:20000});
     assert(await historyStudentPage.getByText("Protected history test fixture",{exact:true}).count()===0,"Protected exam question leaked into practice");
     const practice=historyStudentPage.getByTestId("subject-practice-question");
     await practice.getByRole("radio",{name:"1920",exact:true}).check();
@@ -349,6 +350,8 @@ async function gotoHydrated(page, path) {
     const learning=historyStudentPage.getByTestId("subject-learning");
     await learning.getByText("Revision recommended (below 60%)",{exact:true}).waitFor({timeout:20000});
     await historyStudentPage.getByTestId("subject-nav-questions").click();
+    await historyStudentPage.getByRole("textbox",{name:"Filter topics",exact:true}).fill("History practice fixture");
+    await practice.getByText("History practice fixture",{exact:true}).waitFor({timeout:20000});
     await practice.getByRole("radio",{name:"1918",exact:true}).check();
     await practice.getByRole("button",{name:"Submit answer",exact:true}).click();
     await historyStudentPage.getByTestId("subject-nav-library").click();

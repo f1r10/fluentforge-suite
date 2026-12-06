@@ -103,9 +103,17 @@ export const getSubjectWorkspace = createServerFn({ method: "GET" }).middleware(
     }
     const [questions, attempts] = await Promise.all([questionsQuery, attemptsQuery]);
     if (questions.error || attempts.error) throw new Error("Could not load workspace.");
+    const byId=new Map((questions.data??[]).map(q=>[q.id,q]));
+    const missing=[...new Set((attempts.data??[]).map(a=>a.question_id as string))].filter(id=>!byId.has(id));
+    for(let i=0;i<missing.length;i+=40){
+      const ids=missing.slice(i,i+40);
+      const extra=await db.from("subject_questions").select(actor.role==="student"?publicQuestionFields:"*").eq("workspace_id",data.workspaceId).in("id",ids);
+      if(extra.error)throw new Error(extra.error.message);
+      for(const row of extra.data??[])byId.set(row.id,row);
+    }
     const roster = actor.role === "student" ? null : await db.from("subject_enrollments").select("student_id,active,students!inner(username,first_name,last_name,subject_only)").eq("workspace_id", data.workspaceId).eq("students.subject_only",true).limit(200);
     if (roster?.error) throw new Error(roster.error.message);
-    return { role: actor.role, questions: (questions.data ?? []) as unknown as (SubjectQuestion | TeacherQuestion)[], attempts: (attempts.data ?? []) as SubjectAttempt[], roster: (roster?.data ?? []) as unknown as SubjectEnrollment[] };
+    return { role: actor.role, questions: [...byId.values()] as unknown as (SubjectQuestion | TeacherQuestion)[], attempts: (attempts.data ?? []) as SubjectAttempt[], roster: (roster?.data ?? []) as unknown as SubjectEnrollment[] };
   });
 
 export const publishSubjectQuestion = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
@@ -242,3 +250,24 @@ export const resetSubjectTeacherPassword=createServerFn({method:"POST"}).middlew
     await audit(admin,{actor_type:"teacher",actor_id:context.userId,action:"subject_teacher_password_reset",entity_type:"subject_teacher",entity_id:data.teacherId,summary:"Reset scoped teacher password and revoked sessions"});
     return {ok:true};
   });
+
+export const listSubjectQuestions=createServerFn({method:"GET"}).middleware([requireSupabaseAuth])
+.inputValidator(d=>workspaceInput.extend({page:z.number().int().min(0).max(10000).default(0),search:z.string().max(200).default(""),strand:z.enum(["","az_history","world_history","english"]).default(""),section:z.enum(["all","questions","situations","exam_pool"]).default("all"),status:z.enum(["all","active","archived"]).default("active")}).parse(d))
+.handler(async({context,data})=>{
+ const {scopedWorkspace}=await import("./subjects.server");const {db,actor,workspace}=await scopedWorkspace(context,data.workspaceId);
+ const teacher=actor.role!=="student";const size=30;
+ let q=db.from("subject_questions").select(teacher?"*":publicQuestionFields,{count:"exact"}).eq("workspace_id",workspace.id).order("created_at",{ascending:false}).order("id",{ascending:false}).range(data.page*size,(data.page+1)*size-1);
+ if(!teacher){if(data.section==="exam_pool")throw new Error("Forbidden");q=q.eq("active",true).eq("exam_only",false);}
+ else if(data.section==="exam_pool")q=q.eq("active",true).eq("exam_only",true);
+ else if(data.status!=="all")q=q.eq("active",data.status==="active");
+ if(data.strand)q=q.eq("strand",data.strand);
+ if(workspace.subject==="history"){if(data.section==="questions")q=q.neq("kind","source_written");if(data.section==="situations")q=q.eq("kind","source_written");}
+ if(data.search.trim()){
+   // PostgREST logical-filter syntax: remove structural and wildcard characters
+   // before interpolating user-controlled search text.
+   const safe=data.search.trim().replace(/[%_*(),."\\]/g," ").replace(/\s+/g," ").trim();
+   if(safe)q=q.or("prompt.ilike.*"+safe+"*,topic.ilike.*"+safe+"*");
+ }
+ const r=await q;if(r.error)throw new Error(r.error.message);
+ return {rows:(r.data??[]) as unknown as (SubjectQuestion|TeacherQuestion)[],total:r.count??0,pageSize:size};
+});

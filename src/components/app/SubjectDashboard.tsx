@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, useDeferredValue, type FormEvent, type ReactNode } from "react";
 import { BookOpen, GraduationCap, History, LogOut, Users, LayoutDashboard, FileQuestion, LibraryBig, ClipboardList, Map, Inbox, Headphones, BookType, ScrollText, FileUp, Search } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useI18n } from "@/lib/i18n";
@@ -8,7 +8,7 @@ import { LanguageSelect } from "@/components/app/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { getSubjectHome, getSubjectWorkspace, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, rotateSubjectStudentKey, endSubjectSession } from "@/lib/subjects.functions";
+import { getSubjectHome, getSubjectWorkspace, listSubjectQuestions, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, rotateSubjectStudentKey, endSubjectSession } from "@/lib/subjects.functions";
 import { SubjectQuestionEditor } from "@/components/app/SubjectQuestionEditor";
 import { SubjectImports } from "@/components/app/SubjectImports";
 import { SubjectExams } from "@/components/app/SubjectExams";
@@ -39,7 +39,7 @@ export function SubjectDashboard({userId,subject}:{userId:string;subject:Subject
   const workspaces=(home.data?.workspaces??[]).filter(w=>w.subject===subject);
   const workspace=workspaces.find(w=>w.id===selected)??workspaces[0];
   const detail=useQuery({queryKey:["subjects",userId,workspace?.id],queryFn:()=>getSubjectWorkspace({data:{workspaceId:workspace!.id}}),enabled:!!workspace&&home.data?.role!=="owner",retry:false});
-  const mutation=useMutation({mutationFn:(fn:()=>Promise<unknown>)=>fn(),onSuccess:async()=>{await Promise.all([qc.invalidateQueries({queryKey:["subjects",userId]}),qc.invalidateQueries({queryKey:["subject-learning",userId]})]);}});
+  const mutation=useMutation({mutationFn:(fn:()=>Promise<unknown>)=>fn(),onSuccess:async()=>{await Promise.all([qc.invalidateQueries({queryKey:["subjects"]}),qc.invalidateQueries({queryKey:["subject-learning",userId]})]);}});
   const run:Run=async fn=>{try{await mutation.mutateAsync(fn);return true;}catch{return false;}};
   async function signOut(){if(home.data?.role==="student"||home.data?.role==="teacher")await endSubjectSession().catch(()=>{});await qc.cancelQueries();qc.clear();await supabase.auth.signOut();navigate({to:"/",replace:true});}
   const teacher=home.data?.role==="teacher";
@@ -68,7 +68,10 @@ function TeacherWorkspace({ workspace, questions, attempts, roster, run, busy,pa
   const [bankSearch,setBankSearch]=useState("");
   const [bankStrand,setBankStrand]=useState("");
   const [bankStatus,setBankStatus]=useState("active");
-  const bank=questions.filter(q=>(workspace.subject==="english"||((q.kind==="source_written")===(page==="situations")))&&(!bankStrand||q.strand===bankStrand)&&(bankStatus==="all"||(bankStatus==="active")===q.active)&&(!bankSearch||(q.topic+" "+q.prompt).toLocaleLowerCase().includes(bankSearch.toLocaleLowerCase())));
+  const [bankPage,setBankPage]=useState(0);
+  const search=useDeferredValue(bankSearch);
+  const bankQuery=useQuery({queryKey:["subjects",workspace.id,"question-bank",search,bankStrand,bankStatus,bankPage,page],queryFn:()=>listSubjectQuestions({data:{workspaceId:workspace.id,page:bankPage,search,strand:bankStrand as ""|"english"|"az_history"|"world_history",status:bankStatus as "all"|"active"|"archived",section:page==="situations"?"situations":"questions"}}),enabled:page==="questions"||page==="situations",retry:false});
+  const bank=(bankQuery.data?.rows??[]) as TeacherQuestion[];
   async function addStudent(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const target=e.currentTarget; const f=new FormData(target);
     setNewKey("");
@@ -82,10 +85,10 @@ function TeacherWorkspace({ workspace, questions, attempts, roster, run, busy,pa
     </Panel>}
     {(page==="questions"||page==="situations")&&<><Panel title={t("subject_add_question")}><SubjectQuestionEditor workspace={workspace} run={run} busy={busy} situation={page==="situations"} /></Panel>
     <Panel title={t(page==="situations"?"history_situations":"subject_question_bank")}>
-      <div className="grid gap-2 md:grid-cols-3"><label className="flex items-center gap-2"><Search className="h-4 w-4"/><Input value={bankSearch} placeholder={t("subject_filter")} onChange={e=>setBankSearch(e.target.value)}/></label><select className={fieldClass} value={bankStrand} onChange={e=>setBankStrand(e.target.value)}><option value="">{t("subject_all")}</option>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select><select className={fieldClass} value={bankStatus} onChange={e=>setBankStatus(e.target.value)}><option value="active">{t("subject_enabled")}</option><option value="archived">{t("subject_archived")}</option><option value="all">{t("subject_all")}</option></select></div><p className="text-xs text-muted-foreground">{bank.length} / {questions.length} · {t("subject_import_bank_limit")}</p>
-      {bank.length === 0 && <p>{t("subject_no_questions")}</p>}
+      <div className="grid gap-2 md:grid-cols-3"><label className="flex items-center gap-2"><Search className="h-4 w-4"/><Input value={bankSearch} placeholder={t("subject_filter")} onChange={e=>{setBankSearch(e.target.value);setBankPage(0);}}/></label><select className={fieldClass} value={bankStrand} onChange={e=>{setBankStrand(e.target.value);setBankPage(0);}}><option value="">{t("subject_all")}</option>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select><select className={fieldClass} value={bankStatus} onChange={e=>{setBankStatus(e.target.value);setBankPage(0);}}><option value="active">{t("subject_enabled")}</option><option value="archived">{t("subject_archived")}</option><option value="all">{t("subject_all")}</option></select></div><p className="text-xs text-muted-foreground">{bankQuery.data?.total??0} {t("subject_question")}</p>{bankQuery.isFetching&&<p role="status">{t("loading")}</p>}{bankQuery.error&&<p role="alert" className="text-destructive">{bankQuery.error.message}</p>}
+      {!bankQuery.isFetching&&bank.length === 0 && <p>{t("subject_no_questions")}</p>}
       {bank.map((q) => <article key={q.id} className="space-y-2 border-t pt-3"><p className="text-xs text-muted-foreground">{t("subject_" + q.strand)} · {q.topic} · {t("subject_" + q.kind)} {q.exam_only && " · " + t("subject_exam_only")}</p><p className="whitespace-pre-wrap font-medium">{q.prompt}</p>{q.source_text && <p className="whitespace-pre-wrap text-sm text-muted-foreground">{q.source_text}</p>}{q.options.map((o, i) => <p key={i} className="text-sm">{i + 1}. {o}</p>)}<p className="text-sm">{t("subject_key")}: {displayAnswer(q.answer_key)}</p><p className="text-sm">{q.explanation}</p>{q.active ? <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => archiveSubjectQuestion({ data: { workspaceId: workspace.id, questionId: q.id } }))}>{t("subject_archive")}</Button> : <p className="text-sm text-muted-foreground">{t("subject_archived")}</p>}</article>)}
-    </Panel></>}
+    <BankPagination page={bankPage} total={bankQuery.data?.total??0} pageSize={bankQuery.data?.pageSize??30} setPage={setBankPage}/></Panel></>}
     {page==="review"&&<Panel title={t("subject_recent")}>{attempts.length === 0 && <p>{t("subject_no_attempts")}</p>}{attempts.map((a) => <AttemptReview key={a.id} workspace={workspace} attempt={a} question={questions.find((q) => q.id === a.question_id)} name={roster.find((r) => r.student_id === a.student_id)?.students?.username} run={run} busy={busy} />)}</Panel>}
   </div>;
 }
@@ -110,13 +113,17 @@ function StudentWorkspace({ workspace, questions, attempts, run, busy,page }: { 
   const { t } = useI18n();
   const [strand, setStrand] = useState("");
   const [filter, setFilter] = useState("");
-  const filtered = questions.filter((q) => (workspace.subject==="english"||((q.kind==="source_written")===(page==="situations"))) && (!strand || q.strand === strand) && (!filter || q.topic.toLocaleLowerCase().includes(filter.toLocaleLowerCase())));
+  const [bankPage,setBankPage]=useState(0);
+  const search=useDeferredValue(filter);
+  const bankQuery=useQuery({queryKey:["subjects",workspace.id,"practice",search,strand,bankPage,page],queryFn:()=>listSubjectQuestions({data:{workspaceId:workspace.id,page:bankPage,search,strand:strand as ""|"english"|"az_history"|"world_history",section:page==="situations"?"situations":"questions"}}),enabled:page!=="review",retry:false});
+  const filtered=bankQuery.data?.rows??[];
   const [questionId, setQuestionId] = useState("");
   const question = filtered.find((q) => q.id === questionId) ?? filtered[0];
   return <div className="space-y-6">
     {page!=="review"&&<Panel title={t("subject_practice")}>
-      <div className="grid gap-3 sm:grid-cols-2"><Field label={t("subject_"+workspace.subject)}><select value={strand} onChange={(e) => setStrand(e.target.value)} className={fieldClass}><option value="">{t("subject_all")}</option>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select></Field><Field label={t("subject_filter")}><Input value={filter} onChange={(e) => setFilter(e.target.value)} /></Field></div>
+      <div className="grid gap-3 sm:grid-cols-2"><Field label={t("subject_"+workspace.subject)}><select value={strand} onChange={(e) => {setStrand(e.target.value);setBankPage(0);}} className={fieldClass}><option value="">{t("subject_all")}</option>{workspace.subject==="english"?<option value="english">{t("subject_english")}</option>:<><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></>}</select></Field><Field label={t("subject_filter")}><Input value={filter} onChange={(e) => {setFilter(e.target.value);setBankPage(0);}} /></Field></div>
       {filtered.length > 0 && <Field label={t("subject_question")}><select value={question?.id ?? ""} className={fieldClass} onChange={(e) => setQuestionId(e.target.value)}>{filtered.map((q) => <option key={q.id} value={q.id}>{q.topic} · {q.prompt.slice(0, 75)}</option>)}</select></Field>}
+      {bankQuery.error&&<p role="alert" className="text-destructive">{bankQuery.error.message}</p>}{bankQuery.isFetching&&<p role="status">{t("loading")}</p>}<BankPagination page={bankPage} total={bankQuery.data?.total??0} pageSize={bankQuery.data?.pageSize??30} setPage={setBankPage}/>
       {question ? <StudentQuestion key={question.id} workspace={workspace} question={question} run={run} busy={busy} /> : <p>{t("subject_no_questions")}</p>}
     </Panel>}
     {page==="review"&&<Panel title={t("subject_recent")}>{attempts.length === 0 && <p>{t("subject_no_attempts")}</p>}{attempts.map((a) => <article key={a.id} className="space-y-1 border-t pt-3 text-sm"><p className="font-medium">{questions.find((q) => q.id === a.question_id)?.prompt ?? t("subject_archived")}</p><p>{t("subject_answer")}: {displayAnswer(a.submitted_answer)}</p><p>{a.score === null ? t("subject_pending") : t("subject_score") + ": " + a.score + " / 1"}</p>{a.feedback && <p className="whitespace-pre-wrap">{t("subject_feedback")}: {a.feedback}</p>}</article>)}</Panel>}
@@ -140,4 +147,9 @@ function StudentQuestion({ workspace, question, run, busy }: { workspace: Worksp
     <Button disabled={busy}>{t("subject_submit")}</Button>
     {result && <div role="status" className="rounded-md border bg-muted p-3 text-sm"><strong>{result.score === null ? t("subject_pending") : result.score === 1 ? t("subject_correct") : t("subject_wrong")}</strong>{result.feedback && <p className="mt-2 whitespace-pre-wrap">{result.feedback}</p>}</div>}
   </form>;
+}
+
+function BankPagination({page,total,pageSize,setPage}:{page:number;total:number;pageSize:number;setPage:(page:number)=>void}){
+ const {t}=useI18n();const pages=Math.max(1,Math.ceil(total/pageSize));
+ return <div className="flex items-center justify-between gap-2"><Button variant="outline" type="button" size="sm" disabled={page===0} onClick={()=>setPage(Math.max(0,page-1))}>{t("subject_page_previous")}</Button><span className="text-sm">{page+1} / {pages} · {total}</span><Button variant="outline" type="button" size="sm" disabled={page+1>=pages} onClick={()=>setPage(page+1)}>{t("subject_page_next")}</Button></div>;
 }
