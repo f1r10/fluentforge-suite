@@ -235,6 +235,7 @@ async function gotoHydrated(page, path) {
       await questionForm.getByRole("button",{name:"Publish question",exact:true}).click();
       await historyPage.getByText(prompt,{exact:true}).first().waitFor({timeout:20000});
       await questionForm.locator('[name="prompt"]').waitFor({timeout:20000});
+      assert(await questionForm.count()===1,"Subject question form duplicated after publishing");
       await historyPage.waitForFunction(()=>document.querySelector('[data-testid="subject-question-form"] [name="prompt"]')?.value==="");
     }
     await addHistoryQuestion("History practice fixture",false);
@@ -273,6 +274,8 @@ async function gotoHydrated(page, path) {
     await taking.getByRole("button",{name:"Submit exam",exact:true}).click();
     await taking.getByRole("button",{name:"Submit exam",exact:true}).click();
     await taking.getByText(/1\/2 · Awaiting teacher review: 1/).waitFor({timeout:20000});
+    await historyStudentPage.getByRole("button",{name:"Sign out",exact:true}).click();
+    await historyStudentPage.waitForURL(baseUrl+"/",{timeout:20000});
     await historyStudentContext.close();
     activePage=historyPage;
     await gotoHydrated(historyPage,"/subjects");
@@ -281,7 +284,7 @@ async function gotoHydrated(page, path) {
     await review.locator('[name="score"]').selectOption("0.5");
     await review.locator('[name="feedback"]').fill("Evidence explained.");
     await review.getByRole("button",{name:"Review written response",exact:true}).click();
-    await review.locator("summary").getByText(/1.5\/2/).waitFor({timeout:20000});
+    await review.locator("summary").filter({hasText:/1\.5\/2/}).waitFor({timeout:20000});
     await historyContext.close();
     activePage=page;
     console.log("[ok] isolated history teacher and student timed exam, protected bank and manual review");

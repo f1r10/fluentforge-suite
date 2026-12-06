@@ -83,8 +83,8 @@ function SubjectPortal() {
       {workspace && <Panel title={t("subject_choose_workspace")}><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{home.data?.workspaces.map((w) => <button key={w.id} type="button" aria-pressed={workspace.id === w.id} className={"rounded-lg border p-4 text-left " + (workspace.id === w.id ? "border-primary bg-primary/5" : "hover:bg-muted")} onClick={() => setSelected(w.id)}><BookOpen className="mb-2 h-5 w-5" /><strong>{w.title}</strong><p className="text-sm text-muted-foreground">{t("subject_" + w.subject)} · {w.curriculum_year}</p></button>)}</div></Panel>}
       {detail.isFetching && workspace && <p role="status" className="text-sm text-muted-foreground">{t("loading")}</p>}
       {detail.error && <p role="alert" className="text-destructive">{detail.error.message}</p>}
-      {workspace && detail.data && (detail.data.role === "student" ? <StudentWorkspace key={workspace.id} workspace={workspace} questions={detail.data.questions} attempts={detail.data.attempts} run={run} busy={mutation.isPending} /> : <TeacherWorkspace key={workspace.id} workspace={workspace} questions={detail.data.questions as TeacherQuestion[]} attempts={detail.data.attempts} roster={detail.data.roster} owner={detail.data.role === "owner"} run={run} busy={mutation.isPending} />)}
-      {workspace && detail.data && <SubjectExams key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={detail.data.role!=="student"} questions={detail.data.questions} roster={detail.data.roster} />}
+      {workspace && detail.data && (detail.data.role === "student" ? <StudentWorkspace key={"student-"+workspace.id} workspace={workspace} questions={detail.data.questions} attempts={detail.data.attempts} run={run} busy={mutation.isPending} /> : <TeacherWorkspace key={"teacher-"+workspace.id} workspace={workspace} questions={detail.data.questions as TeacherQuestion[]} attempts={detail.data.attempts} roster={detail.data.roster} owner={detail.data.role === "owner"} run={run} busy={mutation.isPending} />)}
+      {workspace && detail.data && <SubjectExams key={"exams-"+workspace.id} workspaceId={workspace.id} userId={userId} teacher={detail.data.role!=="student"} questions={detail.data.questions} roster={detail.data.roster} />}
     </main>
   </div>;
 }
@@ -105,7 +105,7 @@ function OwnerTools({ teachers, run, busy }: { teachers: SubjectTeacher[]; run: 
       <form className="grid content-start gap-3 rounded-lg border p-4" onSubmit={createTeacher}>
         <h3 className="font-semibold">{t("subject_create_teacher")}</h3>
         <Field label={t("subject_teacher_name")}><Input name="name" required maxLength={100} /></Field>
-        <Field label={t("username")}><Input name="username" required pattern="[a-zA-Z0-9._-]{3,40}" autoComplete="off" /></Field>
+        <Field label={t("username")}><Input name="username" required pattern={"[a-zA-Z0-9._\\-]{3,40}"} autoComplete="off" /></Field>
         <Field label={t("subject_password_hint")}><Input name="password" type="password" required minLength={12} autoComplete="new-password" /></Field>
         <Button disabled={busy}>{t("subject_create_teacher")}</Button>
       </form>
