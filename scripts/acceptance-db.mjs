@@ -138,6 +138,7 @@ async function verifySchemaSecurity() {
     "subject_trash_page",
     "subject_backup_snapshot",
     "subject_backup_restore",
+    "subject_runtime_ready",
   ];
   const functionRows = await sql`
     select
@@ -1373,6 +1374,8 @@ async function verifyScopedLegacyFence(){
 }
 try {
   await verifySchemaSecurity();
+  const [subjectReady]=await sql`select public.subject_runtime_ready() as ready`;
+  if(subjectReady?.ready!==true)throw new Error("Subject readiness failed");
   await verifyScopedLegacyFence();
   await verifyScopedBackup();
   await verifyScopedOperations();

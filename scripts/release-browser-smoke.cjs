@@ -431,7 +431,10 @@ async function gotoHydrated(page, path) {
     await historyPage.getByTestId("subject-nav-analytics").click();
     await historyPage.getByTestId("subject-analytics").getByText("Active students",{exact:true}).waitFor({timeout:20000});
     await historyPage.getByTestId("subject-nav-audit").click();
-    await historyPage.getByTestId("subject-audit").getByText("threads",{exact:false}).first().waitFor({timeout:20000});
+    const audit=historyPage.getByTestId("subject-audit");
+    await audit.locator("select").selectOption("subject_threads");
+    await audit.locator("tbody tr").filter({hasText:"threads"}).first().waitFor({timeout:20000});
+    assert(await audit.locator("tbody tr").count()>0,"No persisted thread audit records");
     await historyPage.getByTestId("subject-nav-exports").click();
     const download=historyPage.waitForEvent("download");
     await historyPage.getByTestId("subject-exports").getByRole("button",{name:"Download report",exact:true}).click();
@@ -453,6 +456,7 @@ async function gotoHydrated(page, path) {
     const practice=historyStudentPage.getByTestId("subject-practice-question");
     await practice.getByRole("radio",{name:"1920",exact:true}).check();
     await practice.getByRole("button",{name:"Submit answer",exact:true}).click();
+    await practice.getByRole("status").waitFor({timeout:20000});
     await historyStudentPage.getByTestId("subject-nav-library").click();
     const learning=historyStudentPage.getByTestId("subject-learning");
     await learning.getByText("Revision recommended (below 60%)",{exact:true}).waitFor({timeout:20000});
