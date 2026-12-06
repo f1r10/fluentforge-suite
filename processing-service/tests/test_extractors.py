@@ -1647,3 +1647,51 @@ def test_numbered_bilingual_vocabulary_rows_strip_numbers_and_split_translation(
     assert all(
         item["translations"][0]["language"] == "az" for item in payloads
     )
+
+
+def test_azerbaijani_answer_key_on_separate_pdf_page(tmp_path: Path):
+    # A genuine generated PDF with an Azerbaijani heading on a separate page.
+    source = tmp_path / "history-native.pdf"
+    doc = fitz.open()
+    font = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    page = doc.new_page(width=600, height=800)
+    page.insert_font(fontname="az", fontfile=font)
+    for i, line in enumerate(["1. Azərbaycan Xalq Cümhuriyyəti nə vaxt yarandı?", "A. 1918", "B. 1920", "C. 1922"]):
+        page.insert_text((50, 80 + i * 32), line, fontname="az", fontsize=13)
+    key_page = doc.new_page(width=600, height=800)
+    key_page.insert_font(fontname="az", fontfile=font)
+    key_page.insert_text((50, 80), "Cavablar: 1 A", fontname="az", fontsize=15)
+    doc.save(source)
+    doc.close()
+    result = extract_document(source, source.name, "application/pdf", ocr_language="aze")
+    questions = [x for x in detect_candidates(result, {"expected_content": "questions"}) if x["item_type"] == "question"]
+    assert len(questions) == 1
+    assert questions[0]["payload"]["answer_key"] == {"correct": ["a"]}
+    assert "Azərbaycan" in questions[0]["payload"]["prompt"]
+
+
+def test_actual_scanned_history_pdf_ocr(tmp_path: Path):
+    from PIL import Image, ImageDraw, ImageFont
+    import io
+    # No text layer: this fixture genuinely exercises Tesseract, not a mock.
+    image = Image.new("RGB", (1700, 1000), "white")
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 55)
+    draw = ImageDraw.Draw(image)
+    for i, line in enumerate(["1. Azərbaycan tarixi", "A. 1918", "B. 1920", "C. 1922", "Cavablar: 1 A"]):
+        draw.text((100, 100 + i * 140), line, font=font, fill="black")
+    png = io.BytesIO()
+    image.save(png, format="PNG")
+    source = tmp_path / "history-scan.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=850, height=500)
+    page.insert_image(page.rect, stream=png.getvalue())
+    assert not page.get_text().strip()
+    doc.save(source)
+    doc.close()
+    result = extract_document(source, source.name, "application/pdf", force_ocr=True, ocr_language="aze")
+    assert result.method == "pdf_layout_ocr"
+    assert result.stats["ocr_pages"] == 1
+    questions = [x for x in detect_candidates(result, {"expected_content": "questions"}) if x["item_type"] == "question"]
+    assert len(questions) == 1
+    assert "1918" in [o["text"] for o in questions[0]["payload"]["payload"]["options"]]
+    assert questions[0]["payload"]["answer_key"] == {"correct": ["a"]}

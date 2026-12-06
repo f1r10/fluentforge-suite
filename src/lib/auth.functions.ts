@@ -130,7 +130,7 @@ export const teacherLogin = createServerFn({ method: "POST" })
 
 export const studentLogin = createServerFn({ method: "POST" })
   .inputValidator((d) => z.object({ key: z.string().trim().min(10).max(200) }).parse(d))
-  .handler(async ({ data }): Promise<Tokens> => {
+  .handler(async ({ data }): Promise<Tokens & { subjectOnly: boolean; subject?: "english" | "history" }> => {
     const { adminClient, sha256, checkRateLimit, recordAttempt, mintSession, decodeJwt } = await import("./security.server");
     const admin = await adminClient();
     const ip = clientIp();
@@ -138,27 +138,39 @@ export const studentLogin = createServerFn({ method: "POST" })
     await checkRateLimit(admin, "student", username || "unknown", ip);
     const { data: keyRow } = await admin
       .from("student_access_keys")
-      .select("student_id, students!inner(id, auth_user_id, status, deleted_at, username)")
+      .select("student_id, students!inner(id, auth_user_id, status, deleted_at, username, subject_only)")
       .eq("key_hash", sha256(data.key))
       .is("revoked_at", null)
       .maybeSingle();
-    const st = keyRow?.students as unknown as { id: string; auth_user_id: string | null; status: string; deleted_at: string | null } | undefined;
+    const st = keyRow?.students as unknown as { id: string; auth_user_id: string | null; status: string; deleted_at: string | null; subject_only:boolean } | undefined;
     if (!st || !st.auth_user_id || st.status !== "active" || st.deleted_at) {
       await recordAttempt(admin, "student", username || "unknown", ip, false);
       throw new Error("This access key is not valid. Ask your teacher for a new one.");
     }
+    let subject: "english" | "history" | undefined;
+    if(st.subject_only){
+      const {subjectDb}=await import("./subjects.server");
+      const membership=await (await subjectDb()).from("subject_enrollments").select("subject_workspaces!inner(subject,subject_teachers!inner(enabled))").eq("student_id",st.id).eq("active",true).eq("subject_workspaces.subject_teachers.enabled",true).limit(1).maybeSingle();
+      const w=membership.data?.subject_workspaces as unknown as {subject?:string}|null;
+      if(membership.error||!w||!["english","history"].includes(w.subject??"")){
+        await recordAttempt(admin,"student",username,ip,false);
+        throw new Error("This access key is not valid. Ask your teacher for a new one.");
+      }
+      subject=w.subject==="english"?"english":"history";
+    }
     const session = await mintSession(admin, st.auth_user_id);
     const claims = decodeJwt(session.access_token);
-    await admin.from("student_sessions").insert({
+    const sessionWrite=st.subject_only ? await (await (await import("./subjects.server")).subjectDb()).rpc("establish_subject_session",{p_student:st.id,p_key_hash:sha256(data.key),p_session:String(claims["session_id"]),p_agent:userAgent(),p_ip:ip}) : await admin.from("student_sessions").insert({
       student_id: st.id,
       auth_session_id: String(claims["session_id"]),
       user_agent: userAgent(),
       ip,
     });
+    if (sessionWrite.error) throw new Error("Could not establish student session.");
     await admin.from("students").update({ last_active_at: new Date().toISOString() }).eq("id", st.id);
     await admin.from("activity_events").insert({ student_id: st.id, event_type: "login", details: { user_agent: userAgent() } as never });
     await recordAttempt(admin, "student", username, ip, true);
-    return { access_token: session.access_token, refresh_token: session.refresh_token };
+    return { access_token: session.access_token, refresh_token: session.refresh_token, subjectOnly: st.subject_only === true, subject };
   });
 
 export const recoverTeacher = createServerFn({ method: "POST" })

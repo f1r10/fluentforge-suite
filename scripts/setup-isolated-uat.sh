@@ -9,6 +9,7 @@ PROJECT="${FLUENTFORGE_UAT_PROJECT:-fluentforge-uat}"
 PORT="${FLUENTFORGE_UAT_PORT:-3100}"
 ENV_FILE="${FLUENTFORGE_UAT_ENV_FILE:-.env.uat.local}"
 COMPOSE_FILE="docker-compose.postgres.yml"
+NETWORK_OVERRIDE="${FLUENTFORGE_UAT_HOST_BUILD_NETWORK:-0}"
 
 [[ "$PROJECT" =~ ^[a-z][a-z0-9_-]{2,48}$ ]] || { echo "Invalid UAT project name" >&2; exit 1; }
 [[ "$PROJECT" != "fluentforge-postgres" && "$PROJECT" != "fluentforge-production" ]] || {
@@ -53,13 +54,23 @@ secret() { openssl rand -hex 32; }
 chmod 600 "$ENV_FILE"
 
 # Explicit '-p' isolates all named data volumes and containers. Bind only to loopback.
-COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" -p "$PROJECT")
+# Always use distinct image tags, including when a production stack uses the same base Compose file.
+OVERRIDE=".uat-${PROJECT}.compose.local.yml"
+[[ ! -e "$OVERRIDE" ]] || { echo "Existing override: $OVERRIDE" >&2; exit 1; }
+{
+  printf 'services:\n'
+  for service in app migrate processing-service; do
+    printf '  %s:\n    image: fluentforge-%s:%s\n' "$service" "$service" "$PROJECT"
+    if [[ "$NETWORK_OVERRIDE" == 1 ]]; then printf '    build:\n      network: host\n'; fi
+  done
+} > "$OVERRIDE"
+COMPOSE=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" -f "$OVERRIDE" -p "$PROJECT")
 "${COMPOSE[@]}" config --quiet
 echo "[uat] Starting isolated stack: $PROJECT (127.0.0.1:$PORT)"
 "${COMPOSE[@]}" up --build -d
 echo "[uat] Container status:"
 "${COMPOSE[@]}" ps
 echo "[uat] Run full browser smoke after teacher setup:"
-echo "  FLUENTFORGE_UAT_PROJECT=$PROJECT docker compose --env-file $ENV_FILE -f $COMPOSE_FILE -p $PROJECT logs --tail=80 app"
+echo "  FLUENTFORGE_UAT_PROJECT=$PROJECT docker compose --env-file $ENV_FILE -f $COMPOSE_FILE -f $OVERRIDE -p $PROJECT logs --tail=80 app"
 echo "[uat] Open http://127.0.0.1:$PORT/ locally, or use an authenticated SSH tunnel."
 echo "[uat] Never publish this UAT endpoint or reuse its credentials in production."

@@ -9,10 +9,12 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
+import fitz
 import httpx
 import yt_dlp
 
-from .extractors import detect_candidates, extract_document
+from .booklet import booklet_items, segment_native_booklet
+from .extractors import Extraction, detect_candidates, extract_document
 from .store import claim_next_job, update_job
 from .transcriber import transcribe
 
@@ -90,19 +92,30 @@ def _process_document_import(job: dict) -> None:
 
     try:
         update_job(job["id"], progress=25)
-        extraction = extract_document(
-            temp_path,
-            request["filename"],
-            request.get("mime_type"),
-        )
+        profile = request.get("profile") or {}
+        segments = []
+        if (profile.get("history_booklet") is True and profile.get("force_ocr") is not True
+                and Path(request["filename"]).suffix.lower() == ".pdf"):
+            with fitz.open(temp_path) as doc:
+                segments = segment_native_booklet(doc)
+                page_count = len(doc)
+        if segments:
+            extraction = Extraction("pdf_native_booklet", [], [], "", {"pages": page_count, "booklet_questions": len(segments)})
+        else:
+            extraction = extract_document(
+                temp_path,
+                request["filename"],
+                request.get("mime_type"),
+                force_ocr=profile.get("force_ocr") is True,
+                ocr_language=profile.get("ocr_language"),
+            )
         update_job(
             job["id"],
             progress=65,
             extraction_method=extraction.method,
         )
 
-        profile = request.get("profile") or {}
-        items = detect_candidates(extraction, profile=profile)
+        items = booklet_items(segments) if segments else detect_candidates(extraction, profile=profile)
         _apply_profile(items, profile)
 
         auto_threshold = float(profile.get("auto_approve_confidence", 0.95))

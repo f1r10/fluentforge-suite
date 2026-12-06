@@ -12,11 +12,14 @@ export const Route = createFileRoute("/api/ready")({
             .select("code")
             .limit(1);
           if (error) throw new Error(error.message);
+          const scoped = await admin.rpc("subject_runtime_ready" as never);
+          if (scoped.error || scoped.data !== true) throw new Error("Subject schema is not ready.");
 
           return Response.json(
             {
               status: "ready",
               database: "ok",
+              subjects: "ok",
             },
             {
               headers: {

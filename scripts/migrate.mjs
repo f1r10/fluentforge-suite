@@ -97,7 +97,9 @@ try {
     console.log(`done  ${filename}`);
   }
 
-  console.log("All FluentForge migrations are applied.");
+  // A running PostgREST container may retain an obsolete RPC schema.
+  await sql.unsafe("notify pgrst, 'reload schema'");
+  console.log("All FluentForge migrations are applied; PostgREST schema reload requested.");
 } finally {
   try {
     await sql`select pg_advisory_unlock(${lockKey})`;

@@ -842,6 +842,7 @@ async function fetchBackupTable(
       .select("*")
       .range(offset, offset + PAGE_SIZE - 1);
 
+    if (table === "students") query = query.eq("subject_only",false);
     if (table === "system_settings") {
       query = query.in("key", [...SAFE_SETTING_KEYS]);
     }
@@ -1030,6 +1031,15 @@ async function restoreTable(
     .map((row) => sanitizeBackupRow(table, row))
     .filter((row): row is Record<string, unknown> => !!row);
   if (!rows.length) return;
+  if(table==="students"){
+    // Legacy application backups must never mutate a scoped learner identity.
+    for(const batch of chunks(rows,250)){
+      const ids=batch.map(r=>r["id"]).filter(id=>typeof id==="string");
+      if(!ids.length)continue;
+      const existing=await admin.from("students").select("id").in("id",ids).eq("subject_only",true).limit(1);
+      if(existing.error||existing.data?.length)throw new Error("Legacy backup conflicts with scoped student accounts.");
+    }
+  }
 
   if (table === "lesson_revisions") {
     // The immutable publication trigger correctly rejects plain inserts of

@@ -58,6 +58,25 @@ async function verifySchemaSecurity() {
     "lesson_revisions",
     "lesson_step_progress",
     "backup_event_restore_batches",
+    "subject_teachers",
+    "subject_teacher_sessions",
+    "subject_import_jobs",
+    "subject_media",
+    "subject_topics",
+    "subject_groups",
+    "subject_group_members",
+    "subject_catalogs",
+    "subject_catalog_items",
+    "subject_catalog_students",
+    "subject_catalog_groups",
+    "subject_workspaces",
+    "subject_enrollments",
+    "subject_questions",
+    "subject_attempts",
+    "subject_exams",
+    "subject_exam_attempts",
+    "subject_lessons",
+    "subject_lesson_completion",
   ];
   const rlsRows = await sql`
     select c.relname as table_name, c.relrowsecurity as enabled
@@ -92,6 +111,35 @@ async function verifySchemaSecurity() {
     "record_lesson_step_grade",
     "restore_lesson_revision_rows",
     "restore_event_batch",
+    "subject_exam_start",
+    "subject_exam_save",
+    "subject_exam_finish",
+    "subject_exam_review",
+    "subject_exam_finalize_overdue",
+    "complete_subject_lesson",
+    "subject_topic_progress",
+    "create_subject_student",
+    "rotate_subject_student_key",
+    "establish_subject_session",
+    "register_subject_teacher_session",
+    "begin_subject_teacher_reset",
+    "commit_subject_import",
+    "subject_catalog_visible",
+    "subject_catalog_page",
+    "subject_catalog_add_item",
+    "subject_catalog_move_item",
+    "subject_catalog_list",
+    "subject_send_message",
+    "subject_notification_visible",
+    "subject_notification_page",
+    "subject_analytics",
+    "subject_monitor_page",
+    "subject_restore_content",
+    "subject_trash_page",
+    "subject_backup_snapshot",
+    "subject_backup_restore",
+    "subject_runtime_ready",
+    "generate_subject_self_exam",
   ];
   const functionRows = await sql`
     select
@@ -806,8 +854,573 @@ END $test$;`);
   }
 }
 
+async function verifySubjectIsolation() {
+  const subjectTables = ["subject_teachers", "subject_teacher_sessions", "subject_import_jobs", "subject_media", "subject_topics", "subject_groups", "subject_group_members", "subject_catalogs", "subject_catalog_items", "subject_catalog_students", "subject_catalog_groups", "subject_threads", "subject_messages", "subject_notifications", "subject_notification_reads", "subject_audit", "subject_restore_records", "subject_backups", "subject_workspaces", "subject_enrollments", "subject_questions", "subject_attempts", "subject_exams", "subject_exam_attempts", "subject_lessons", "subject_lesson_completion"];
+  const privileges = await sql`
+    select table_name,
+      has_table_privilege('authenticated', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as authenticated_access,
+      has_table_privilege('anon', 'public.' || table_name, 'SELECT,INSERT,UPDATE,DELETE') as anon_access,
+      has_table_privilege('service_role', 'public.' || table_name, 'SELECT') as service_read
+    from unnest(${sql.array(subjectTables)}::text[]) as t(table_name)
+  `;
+  if (privileges.some((row) => row.authenticated_access || row.anon_access || !row.service_read)) {
+    fail("Subject tables must be accessible only to the service role.");
+  } else {
+    pass("Subject tables deny direct student/teacher/anonymous access");
+  }
+
+  await sql.unsafe("begin");
+  try {
+    await sql.unsafe(`DO $subject_test$
+DECLARE
+  t1 uuid;
+  t2 uuid;
+  w1 uuid;
+  w2 uuid;
+  s uuid;
+  q uuid;
+  a uuid;
+  blocked boolean;
+  suffix text := substring(replace(gen_random_uuid()::text, '-', '') from 1 for 12);
+BEGIN
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES (gen_random_uuid(),'subject-a-'||suffix,'A') RETURNING id INTO t1;
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES (gen_random_uuid(),'subject-b-'||suffix,'B') RETURNING id INTO t2;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES ('history','A',t1,2027) RETURNING id INTO w1;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES ('history','B',t2,2027) RETURNING id INTO w2;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES ('Subject','Test','subject-test-'||suffix,'active','az') RETURNING id INTO s;
+  INSERT INTO public.subject_enrollments(workspace_id,student_id) VALUES (w1,s),(w2,s);
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key)
+    VALUES (w1,'az_history','Test','single','Test','["A","B"]'::jsonb,'0'::jsonb) RETURNING id INTO q;
+  blocked := false;
+  BEGIN
+    INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES (w2,q,s,'0'::jsonb,1);
+  EXCEPTION WHEN check_violation OR foreign_key_violation THEN blocked := true;
+  END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Cross-workspace answer accepted'; END IF;
+  INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES (w1,q,s,'0'::jsonb,1) RETURNING id INTO a;
+  blocked := false;
+  BEGIN UPDATE public.subject_questions SET prompt='Tampered' WHERE id=q;
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Published question mutable'; END IF;
+  blocked := false;
+  BEGIN UPDATE public.subject_attempts SET score=0 WHERE id=a;
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Graded attempt mutable'; END IF;
+  UPDATE public.subject_enrollments SET active=false WHERE workspace_id=w1 AND student_id=s;
+  blocked := false;
+  BEGIN INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES (w1,q,s,'0'::jsonb,1);
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Revoked enrollment accepted'; END IF;
+END $subject_test$;`);
+    pass("Subject isolation, enrollment revocation and assessment immutability");
+  } finally {
+    await sql.unsafe("rollback");
+  }
+}
+
+async function verifySubjectExams() {
+  await sql.unsafe("begin");
+  try {
+    await sql.unsafe(`DO $exam_test$
+DECLARE
+  t uuid;
+  w uuid;
+  s uuid;
+  s2 uuid;
+  q1 uuid;
+  q2 uuid;
+  q3 uuid;
+  ex uuid;
+  a public.subject_exam_attempts;
+  b public.subject_exam_attempts;
+  blocked boolean;
+  suffix text := substring(replace(gen_random_uuid()::text, '-', '') from 1 for 12);
+BEGIN
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES (gen_random_uuid(),'exam-t-'||suffix,'Teacher') RETURNING id INTO t;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES ('history','Exam',t,2027) RETURNING id INTO w;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES ('Exam','A','exam-a-'||suffix,'active','az') RETURNING id INTO s;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES ('Exam','B','exam-b-'||suffix,'active','az') RETURNING id INTO s2;
+  INSERT INTO public.subject_enrollments(workspace_id,student_id) VALUES (w,s),(w,s2);
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only)
+    VALUES(w,'az_history','Test','single','Test','["A","B"]'::jsonb,'0'::jsonb,true) RETURNING id INTO q1;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only)
+    VALUES(w,'az_history','Test','multi_select','Test','["A","B","C"]'::jsonb,'[0,2]'::jsonb,true) RETURNING id INTO q2;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,source_text,options,answer_key,exam_only)
+    VALUES(w,'az_history','Test','source_written','Test','Source','[]'::jsonb,'"Rubric"'::jsonb,true) RETURNING id INTO q3;
+  blocked := false;
+  BEGIN INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES(w,q1,s,'0'::jsonb,1);
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Protected exam question allowed in practice'; END IF;
+  blocked := false;
+  BEGIN INSERT INTO public.subject_exams(workspace_id,title,mode,duration_minutes,question_ids) VALUES(w,'Invalid','dim_2027',10,array[q1,q2,q3]);
+  EXCEPTION WHEN check_violation THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Invalid DIM distribution accepted'; END IF;
+  INSERT INTO public.subject_exams(workspace_id,title,mode,duration_minutes,question_ids) VALUES(w,'Valid','custom',10,array[q1,q2,q3]) RETURNING id INTO ex;
+  a := public.subject_exam_start(w,ex,s);
+  b := public.subject_exam_start(w,ex,s);
+  IF a.id <> b.id OR a.deadline_at <> b.deadline_at THEN RAISE EXCEPTION 'Restart reset timer or created another attempt'; END IF;
+  blocked := false;
+  BEGIN PERFORM public.subject_exam_save(w,a.id,s2,q1,'0'::jsonb);
+  EXCEPTION WHEN raise_exception THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Cross-student save accepted'; END IF;
+  blocked := false;
+  BEGIN PERFORM public.subject_exam_save(w,a.id,s,q2,'[0,0]'::jsonb);
+  EXCEPTION WHEN raise_exception THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Duplicate selections accepted'; END IF;
+  PERFORM public.subject_exam_save(w,a.id,s,q1,'0'::jsonb);
+  PERFORM public.subject_exam_save(w,a.id,s,q2,'[2,0]'::jsonb);
+  PERFORM public.subject_exam_save(w,a.id,s,q3,'"Response"'::jsonb);
+  b := public.subject_exam_finish(w,a.id,s,true);
+  IF b.submitted_at IS NOT NULL THEN RAISE EXCEPTION 'Expiry check submitted early'; END IF;
+  b := public.subject_exam_finish(w,a.id,s,false);
+  IF b.grades -> q1::text <> '1'::jsonb OR b.grades -> q2::text <> '1'::jsonb OR b.grades -> q3::text <> 'null'::jsonb THEN
+    RAISE EXCEPTION 'Automatic exam grading failed';
+  END IF;
+  PERFORM public.subject_exam_review(w,a.id,q3,0.5,'Review');
+  b := public.subject_exam_finish(w,a.id,s,false);
+  IF b.grades -> q3::text <> '0.5'::jsonb THEN RAISE EXCEPTION 'Review was lost on repeated submission'; END IF;
+  blocked := false;
+  BEGIN PERFORM public.subject_exam_save(w,a.id,s,q1,'1'::jsonb);
+  EXCEPTION WHEN raise_exception THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Submitted attempt editable'; END IF;
+  b := public.subject_exam_start(w,ex,s2);
+  UPDATE public.subject_exam_attempts SET started_at=now()-interval '11 minutes',deadline_at=now()-interval '1 minute' WHERE id=b.id;
+  blocked := false;
+  BEGIN PERFORM public.subject_exam_save(w,b.id,s2,q1,'0'::jsonb);
+  EXCEPTION WHEN raise_exception THEN blocked := true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Late answer accepted'; END IF;
+  IF public.subject_exam_finalize_overdue(w)<>1 THEN RAISE EXCEPTION 'Overdue exam not finalized'; END IF;
+  SELECT * INTO b FROM public.subject_exam_attempts WHERE id=b.id;
+  IF b.submitted_at IS NULL OR b.grades -> q1::text <> '0'::jsonb THEN RAISE EXCEPTION 'Expiry grading failed'; END IF;
+END $exam_test$;`);
+    pass("Timed subject exams: protected bank, timer, scoped saves, grading, review and expiry");
+  } finally { await sql.unsafe("rollback"); }
+}
+
+async function verifySubjectLearning() {
+  await sql.unsafe("begin");
+  try {
+    await sql.unsafe(`DO $learning_test$
+DECLARE
+  t uuid;
+  w uuid;
+  other_workspace uuid;
+  s uuid;
+  other_student uuid;
+  q uuid;
+  protected_q uuid;
+  pending_q uuid;
+  lesson uuid;
+  blocked boolean;
+  counts record;
+  suffix text := substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(gen_random_uuid(),'learning-t-'||suffix,'Teacher') RETURNING id INTO t;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES('history','Learning',t,2027) RETURNING id INTO w;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES('history','Other',t,2027) RETURNING id INTO other_workspace;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES('Learning','A','learning-a-'||suffix,'active','az') RETURNING id INTO s;
+  INSERT INTO public.students(first_name,last_name,username,status,interface_language) VALUES('Learning','B','learning-b-'||suffix,'active','az') RETURNING id INTO other_student;
+  INSERT INTO public.subject_enrollments(workspace_id,student_id) VALUES(w,s),(other_workspace,other_student);
+  INSERT INTO public.subject_lessons(workspace_id,strand,topic,title,body,timeline)
+  VALUES(w,'az_history','Chronology','Lesson','Theory','[{"date":"1918","event":"Fixture"}]'::jsonb) RETURNING id INTO lesson;
+  PERFORM public.complete_subject_lesson(w,lesson,s);
+  PERFORM public.complete_subject_lesson(w,lesson,s);
+  IF (SELECT count(*) FROM public.subject_lesson_completion WHERE lesson_id=lesson)<>1 THEN RAISE EXCEPTION 'Duplicate lesson completion'; END IF;
+  blocked:=false;
+  BEGIN PERFORM public.complete_subject_lesson(other_workspace,lesson,other_student);
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Cross-workspace lesson completed'; END IF;
+  blocked:=false;
+  BEGIN UPDATE public.subject_lessons SET body='Tampered' WHERE id=lesson;
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Published lesson mutable'; END IF;
+
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key)
+  VALUES(w,'az_history','Chronology','single','Practice','["A","B"]'::jsonb,'0'::jsonb) RETURNING id INTO q;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only)
+  VALUES(w,'az_history','Chronology','single','Protected','["A","B"]'::jsonb,'0'::jsonb,true) RETURNING id INTO protected_q;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,source_text,options,answer_key)
+  VALUES(w,'az_history','Chronology','source_written','Written','Source','[]'::jsonb,'"Rubric"'::jsonb) RETURNING id INTO pending_q;
+  INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score,created_at)
+  VALUES(w,q,s,'0'::jsonb,1,now()-interval '2 minutes'),(w,q,s,'1'::jsonb,0,now()-interval '1 minute');
+  INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score)
+  VALUES(w,pending_q,s,'"Pending response"'::jsonb,null);
+  SELECT * INTO counts FROM public.subject_topic_progress(w,s) WHERE topic='Chronology';
+  IF counts.question_count<>2 OR counts.graded_count<>1 OR counts.mean_score IS DISTINCT FROM 0::numeric THEN
+    RAISE EXCEPTION 'Topic progress counted duplicate, pending or protected question incorrectly';
+  END IF;
+  SELECT * INTO counts FROM public.subject_topic_progress(w,other_student) WHERE topic='Chronology';
+  IF counts.graded_count<>0 OR counts.mean_score IS NOT NULL THEN RAISE EXCEPTION 'Cross-student progress leaked'; END IF;
+  UPDATE public.subject_enrollments SET active=false WHERE workspace_id=w AND student_id=s;
+  blocked:=false;
+  BEGIN PERFORM public.complete_subject_lesson(w,lesson,s);
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Revoked student completed lesson'; END IF;
+  SELECT * INTO counts FROM public.subject_topic_progress(w,null) WHERE topic='Chronology';
+  IF counts.graded_count<>0 THEN RAISE EXCEPTION 'Inactive enrollment counted in mastery'; END IF;
+END $learning_test$;`);
+    pass("Subject lesson completion, immutable content and latest-answer mastery");
+  } finally { await sql.unsafe("rollback"); }
+}
+
+async function verifySubjectStudentAccounts() {
+  await sql.unsafe("begin");
+  try {
+    await sql.unsafe(`DO $account_test$
+DECLARE
+  t1 uuid;
+  t2 uuid;
+  teacher_auth uuid:=gen_random_uuid();
+  other_teacher_auth uuid:=gen_random_uuid();
+  student_auth uuid:=gen_random_uuid();
+  student_session uuid:=gen_random_uuid();
+  legacy_auth uuid:=gen_random_uuid();
+  legacy_session uuid:=gen_random_uuid();
+  w1 uuid;
+  w2 uuid;
+  s uuid;
+  legacy uuid;
+  blocked boolean;
+  suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(teacher_auth,'account-t1-'||suffix,'A') RETURNING id INTO t1;
+  INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(other_teacher_auth,'account-t2-'||suffix,'B') RETURNING id INTO t2;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES('history','A',t1,2027) RETURNING id INTO w1;
+  INSERT INTO public.subject_workspaces(subject,title,teacher_id,curriculum_year) VALUES('history','B',t2,2027) RETURNING id INTO w2;
+  blocked:=false;
+  BEGIN PERFORM public.create_subject_student(w2,teacher_auth,student_auth,'Subject','Only','account-s-'||suffix,repeat('a',64),'AAAA');
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Teacher provisioned cross-workspace account'; END IF;
+  s:=public.create_subject_student(w1,teacher_auth,student_auth,'Subject','Only','account-s-'||suffix,repeat('a',64),'AAAA');
+  IF NOT EXISTS(SELECT 1 FROM public.students WHERE id=s AND subject_only) OR
+     NOT EXISTS(SELECT 1 FROM public.subject_enrollments WHERE workspace_id=w1 AND student_id=s AND active) OR
+     NOT EXISTS(SELECT 1 FROM public.student_access_keys WHERE student_id=s AND key_hash=repeat('a',64)) OR
+     EXISTS(SELECT 1 FROM public.user_roles WHERE user_id=student_auth) THEN
+    RAISE EXCEPTION 'Subject account was not scoped atomically';
+  END IF;
+  INSERT INTO public.student_sessions(student_id,auth_session_id) VALUES(s,student_session);
+  PERFORM set_config('request.jwt.claim.sub',student_auth::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',student_auth,'session_id',student_session,'role','authenticated')::text,true);
+  IF public.current_subject_student_id() IS DISTINCT FROM s OR public.current_student_id() IS NOT NULL THEN
+    RAISE EXCEPTION 'Subject-only identity exposed legacy privileges';
+  END IF;
+  PERFORM public.rotate_subject_student_key(w1,teacher_auth,s,repeat('b',64),'BBBB');
+  IF public.current_subject_student_id() IS NOT NULL THEN RAISE EXCEPTION 'Revoked subject session still valid'; END IF;
+  blocked:=false;
+  BEGIN PERFORM public.establish_subject_session(s,repeat('a',64),gen_random_uuid(),null,null);
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Old access key created session'; END IF;
+  PERFORM public.establish_subject_session(s,repeat('b',64),gen_random_uuid(),null,null);
+  PERFORM public.register_subject_teacher_session(t1,1,gen_random_uuid());
+  UPDATE public.subject_teachers SET enabled=false WHERE id=t1;
+  IF EXISTS(SELECT 1 FROM public.subject_teacher_sessions WHERE teacher_id=t1 AND revoked_at IS NULL)
+    OR EXISTS(SELECT 1 FROM public.student_sessions WHERE student_id=s AND revoked_at IS NULL) THEN
+    RAISE EXCEPTION 'Disabled teacher left active sessions';
+  END IF;
+  blocked:=false;
+  BEGIN PERFORM public.register_subject_teacher_session(t1,1,gen_random_uuid());
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Disabled teacher opened session'; END IF;
+  UPDATE public.subject_teachers SET enabled=true,credential_epoch=2 WHERE id=t1;
+  blocked:=false;
+  BEGIN PERFORM public.register_subject_teacher_session(t1,1,gen_random_uuid());
+  EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Old credential epoch opened session'; END IF;
+  PERFORM public.register_subject_teacher_session(t1,2,gen_random_uuid());
+  INSERT INTO public.students(auth_user_id,first_name,last_name,username,status) VALUES(legacy_auth,'Legacy','Student','account-legacy-'||suffix,'active') RETURNING id INTO legacy;
+  INSERT INTO public.student_sessions(student_id,auth_session_id) VALUES(legacy,legacy_session);
+  PERFORM set_config('request.jwt.claim.sub',legacy_auth::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',legacy_auth,'session_id',legacy_session,'role','authenticated')::text,true);
+  IF public.current_student_id() IS DISTINCT FROM legacy OR public.current_subject_student_id() IS DISTINCT FROM legacy THEN
+    RAISE EXCEPTION 'Existing student lost legacy access';
+  END IF;
+  PERFORM set_config('request.jwt.claim.sub','',true);
+  PERFORM set_config('request.jwt.claims','{}',true);
+END $account_test$;`);
+    pass("Subject-only student creation, session revocation and legacy isolation");
+  } finally { await sql.unsafe("rollback"); }
+}
+
+async function verifyPlatformSubjects(){
+  await sql.unsafe("begin");
+  try{
+    await sql.unsafe(`DO $platform$
+DECLARE
+  owner_id uuid:=gen_random_uuid();
+  english_auth uuid:=gen_random_uuid();
+  history_auth uuid:=gen_random_uuid();
+  e uuid; h uuid; ew uuid; hw uuid; s uuid; blocked boolean;
+  suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+  INSERT INTO public.user_roles(user_id,role) VALUES(owner_id,'teacher');
+  e:=public.provision_subject_teacher(owner_id,english_auth,'english-'||suffix,'English','english','English workspace',2027);
+  h:=public.provision_subject_teacher(owner_id,history_auth,'history-'||suffix,'History','history','History workspace',2027);
+  SELECT id INTO ew FROM public.subject_workspaces WHERE teacher_id=e;
+  SELECT id INTO hw FROM public.subject_workspaces WHERE teacher_id=h;
+  IF ew IS NULL OR hw IS NULL OR EXISTS(SELECT 1 FROM public.user_roles WHERE user_id IN (english_auth,history_auth)) THEN RAISE EXCEPTION 'Teacher provisioning failed isolation'; END IF;
+  blocked:=false;
+  BEGIN INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(e,'history','Wrong',2027);
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Teacher subject mismatch accepted'; END IF;
+  blocked:=false;
+  BEGIN INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(ew,'az_history','Wrong','single','Test','["A","B"]'::jsonb,'0'::jsonb);
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'English workspace accepted history content'; END IF;
+  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(ew,'english','Grammar','single','Test','["A","B"]'::jsonb,'0'::jsonb);
+  blocked:=false;
+  BEGIN INSERT INTO public.subject_lessons(workspace_id,strand,topic,title,body,material_kind) VALUES(hw,'az_history','Wrong','Wrong','Text','listening');
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'History workspace accepted language material'; END IF;
+  s:=public.create_subject_student(hw,history_auth,gen_random_uuid(),'Scoped','Student','scope-'||suffix,repeat('c',64),'CCCC');
+  blocked:=false;
+  BEGIN INSERT INTO public.subject_enrollments(workspace_id,student_id) VALUES(ew,s);
+  EXCEPTION WHEN check_violation THEN blocked:=true; END;
+  IF NOT blocked THEN RAISE EXCEPTION 'Scoped student shared with another teacher'; END IF;
+END $platform$;`);
+    pass("Platform subject provisioning and database-level teacher/student/content separation");
+  }finally{await sql.unsafe("rollback");}
+}
+async function verifyScopedImportsAndMedia(){
+ await sql.unsafe("begin");
+ try{
+  await sql.unsafe(`DO $scoped_import$
+DECLARE
+ auth_a uuid:=gen_random_uuid(); auth_b uuid:=gen_random_uuid(); t_a uuid; t_b uuid; w_a uuid; w_b uuid;
+ media uuid; job uuid; foreign_job uuid; bad_job uuid; blocked boolean; result jsonb;
+ suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+ q jsonb:='{"strand":"az_history","topic":"Test","kind":"single","prompt":"Scoped import test?","options":["A","B"],"answer":0}'::jsonb;
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(auth_a,'imp-a-'||suffix,'A') RETURNING id INTO t_a;
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(auth_b,'imp-b-'||suffix,'B') RETURNING id INTO t_b;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(t_a,'history','A',2027) RETURNING id INTO w_a;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(t_b,'history','B',2027) RETURNING id INTO w_b;
+ INSERT INTO public.subject_media(workspace_id,title,original_filename,kind,mime_type,storage_path,size_bytes,status)
+ VALUES(w_b,'Private map','map.png','image','image/png','subject-media/'||w_b||'/'||gen_random_uuid()||'.png',100,'ready') RETURNING id INTO media;
+ blocked:=false;
+ BEGIN INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,media_id) VALUES(w_a,'az_history','Test','single','Cross-workspace map','["A","B"]'::jsonb,'0'::jsonb,media);
+ EXCEPTION WHEN check_violation OR foreign_key_violation THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign media accepted'; END IF;
+ INSERT INTO public.subject_import_jobs(workspace_id,original_filename,storage_path,size_bytes,strand,topic,status)
+ VALUES(w_a,'q.pdf','subject-imports/'||w_a||'/'||gen_random_uuid()||'.pdf',100,'az_history','Test','review') RETURNING id INTO job;
+ INSERT INTO public.subject_import_jobs(workspace_id,original_filename,storage_path,size_bytes,strand,topic,status)
+ VALUES(w_b,'q.pdf','subject-imports/'||w_b||'/'||gen_random_uuid()||'.pdf',100,'az_history','Test','review') RETURNING id INTO foreign_job;
+ blocked:=false;
+ BEGIN PERFORM public.commit_subject_import(w_b,foreign_job,auth_a,0,jsonb_build_array(q));
+ EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign import accepted'; END IF;
+ result:=public.commit_subject_import(w_a,job,auth_a,0,jsonb_build_array(q,q));
+ IF result->>'inserted'<>'1' OR result->>'duplicates'<>'1' THEN RAISE EXCEPTION 'Import deduplication failed: %',result; END IF;
+ result:=public.commit_subject_import(w_a,job,auth_a,0,jsonb_build_array(q));
+ IF result->>'inserted'<>'1' OR (SELECT count(*) FROM public.subject_questions WHERE workspace_id=w_a)<>1 THEN RAISE EXCEPTION 'Import retry not idempotent'; END IF;
+ INSERT INTO public.subject_import_jobs(workspace_id,original_filename,storage_path,size_bytes,strand,topic,status)
+ VALUES(w_a,'bad.pdf','subject-imports/'||w_a||'/'||gen_random_uuid()||'.pdf',100,'az_history','Test','review') RETURNING id INTO bad_job;
+ blocked:=false;
+ BEGIN PERFORM public.commit_subject_import(w_a,bad_job,auth_a,0,jsonb_build_array(q||'{"prompt":"Should roll back"}'::jsonb,q||jsonb_build_object('prompt','Invalid media','mediaId',media)));
+ EXCEPTION WHEN check_violation OR foreign_key_violation THEN blocked:=true; END;
+ IF NOT blocked OR EXISTS(SELECT 1 FROM public.subject_questions WHERE workspace_id=w_a AND prompt='Should roll back') OR NOT EXISTS(SELECT 1 FROM public.subject_import_jobs WHERE id=bad_job AND status='review') THEN
+   RAISE EXCEPTION 'Import batch was not atomic';
+ END IF;
+END $scoped_import$;`);
+  pass("Scoped import authorization, duplicate prevention, atomic rollback and cross-workspace media protection");
+ }finally{await sql.unsafe("rollback");}
+}
+async function verifyScopedOrganization(){
+ await sql.unsafe("begin");
+ try{
+  await sql.unsafe(`DO $org_test$
+DECLARE
+ auth_a uuid:=gen_random_uuid(); auth_b uuid:=gen_random_uuid(); ta uuid; tb uuid; wa uuid; wb uuid; sa uuid; sb uuid;
+ ga uuid; ca uuid; qa uuid; qb uuid; protected uuid; topic uuid; topic2 uuid; blocked boolean; items jsonb;
+ suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(auth_a,'org-a-'||suffix,'A') RETURNING id INTO ta;
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(auth_b,'org-b-'||suffix,'B') RETURNING id INTO tb;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(ta,'history','A',2027) RETURNING id INTO wa;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(tb,'history','B',2027) RETURNING id INTO wb;
+ sa:=public.create_subject_student(wa,auth_a,gen_random_uuid(),'A','Student','org-sa-'||suffix,repeat('a',64),'AAAA');
+ sb:=public.create_subject_student(wb,auth_b,gen_random_uuid(),'B','Student','org-sb-'||suffix,repeat('b',64),'BBBB');
+ INSERT INTO public.subject_groups(workspace_id,name) VALUES(wa,'Group A') RETURNING id INTO ga;
+ blocked:=false;
+ BEGIN INSERT INTO public.subject_group_members(workspace_id,group_id,student_id) VALUES(wa,ga,sb);
+ EXCEPTION WHEN check_violation OR foreign_key_violation THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Cross-workspace group member accepted'; END IF;
+ INSERT INTO public.subject_group_members(workspace_id,group_id,student_id) VALUES(wa,ga,sa);
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(wa,'az_history','Test Topic','single','A','["A","B"]','0') RETURNING id,topic_id INTO qa,topic;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(wa,'az_history','test topic','single','A2','["A","B"]','0') RETURNING topic_id INTO topic2;
+ IF topic IS DISTINCT FROM topic2 THEN RAISE EXCEPTION 'Topic normalization did not resolve canonical ID'; END IF;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(wb,'az_history','Test','single','B','["A","B"]','0') RETURNING id INTO qb;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only) VALUES(wa,'az_history','Test','single','Protected','["A","B"]','0',true) RETURNING id INTO protected;
+ INSERT INTO public.subject_catalogs(workspace_id,title,visibility) VALUES(wa,'Catalog','assigned') RETURNING id INTO ca;
+ IF public.subject_catalog_visible(wa,ca,sa) THEN RAISE EXCEPTION 'Unassigned catalog visible'; END IF;
+ INSERT INTO public.subject_catalog_groups(workspace_id,catalog_id,group_id) VALUES(wa,ca,ga);
+ IF NOT public.subject_catalog_visible(wa,ca,sa) OR public.subject_catalog_visible(wa,ca,sb) THEN RAISE EXCEPTION 'Catalog visibility violated'; END IF;
+ PERFORM public.subject_catalog_add_item(wa,ca,auth_a,'question',qa);
+ PERFORM public.subject_catalog_add_item(wa,ca,auth_a,'question',qa);
+ items:=public.subject_catalog_page(wa,ca,sa,0,30);
+ IF items->>'total'<>'1' THEN RAISE EXCEPTION 'Catalog duplicate item accepted'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_catalog_add_item(wa,ca,auth_a,'question',qb);
+ EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign question accepted'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_catalog_add_item(wa,ca,auth_a,'question',protected);
+ EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Protected exam question accepted in learner catalog'; END IF;
+ UPDATE public.subject_groups SET archived_at=now() WHERE id=ga;
+ IF public.subject_catalog_visible(wa,ca,sa) THEN RAISE EXCEPTION 'Archived group grants catalog access'; END IF;
+ UPDATE public.subject_catalogs SET visibility='all' WHERE id=ca;
+ IF NOT public.subject_catalog_visible(wa,ca,sa) THEN RAISE EXCEPTION 'Published catalog unavailable'; END IF;
+ UPDATE public.subject_questions SET active=false WHERE id=qa;
+ IF public.subject_catalog_page(wa,ca,sa,0,30)->>'total'<>'0' THEN RAISE EXCEPTION 'Archived question leaked'; END IF;
+END $org_test$;`);
+  pass("Scoped taxonomy normalization, group membership and catalog assignment/content isolation");
+ }finally{await sql.unsafe("rollback");}
+}
+async function verifyScopedCommunication(){
+ await sql.unsafe("begin");
+ try{await sql.unsafe(`DO $comm$
+DECLARE
+ a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); ta uuid; tb uuid; wa uuid; wb uuid; sa uuid; sb uuid; auth_sa uuid:=gen_random_uuid(); auth_sb uuid:=gen_random_uuid();
+ th uuid; n uuid; g uuid; blocked boolean; suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(a,'comm-a-'||suffix,'A') RETURNING id INTO ta;
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(b,'comm-b-'||suffix,'B') RETURNING id INTO tb;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(ta,'history','A',2027) RETURNING id INTO wa;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(tb,'history','B',2027) RETURNING id INTO wb;
+ sa:=public.create_subject_student(wa,a,auth_sa,'A','Student','comm-sa-'||suffix,repeat('a',64),'AAAA');
+ sb:=public.create_subject_student(wb,b,auth_sb,'B','Student','comm-sb-'||suffix,repeat('b',64),'BBBB');
+ th:=public.subject_send_message(wa,auth_sa,sa,null,'History question','Private question');
+ PERFORM public.subject_send_message(wa,a,null,th,'','Teacher answer');
+ blocked:=false;
+ BEGIN PERFORM public.subject_send_message(wa,b,null,th,'','Foreign answer'); EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign teacher accessed correspondence'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_send_message(wa,auth_sb,sb,th,'','Foreign student'); EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign student accessed correspondence'; END IF;
+ INSERT INTO public.subject_groups(workspace_id,name) VALUES(wa,'Group') RETURNING id INTO g;
+ INSERT INTO public.subject_notifications(workspace_id,group_id,title,body) VALUES(wa,g,'Private notice','Test') RETURNING id INTO n;
+ IF public.subject_notification_visible(wa,n,sa) THEN RAISE EXCEPTION 'Unassigned notice visible'; END IF;
+ INSERT INTO public.subject_group_members(workspace_id,group_id,student_id) VALUES(wa,g,sa);
+ IF NOT public.subject_notification_visible(wa,n,sa) OR public.subject_notification_visible(wa,n,sb) THEN RAISE EXCEPTION 'Notification visibility mismatch'; END IF;
+ IF public.subject_notification_page(wa,sa,0,30)->>'unread'<>'1' THEN RAISE EXCEPTION 'Unread notification missing'; END IF;
+ INSERT INTO public.subject_notification_reads(workspace_id,notification_id,student_id) VALUES(wa,n,sa);
+ IF public.subject_notification_page(wa,sa,0,30)->>'unread'<>'0' THEN RAISE EXCEPTION 'Read marker failed'; END IF;
+ IF NOT EXISTS(select 1 from public.subject_audit where workspace_id=wa and entity_type='subject_threads') THEN RAISE EXCEPTION 'Audit missing'; END IF;
+END $comm$;`);pass("Private correspondence, group notification visibility and audit triggers");}finally{await sql.unsafe("rollback");}
+}
+async function verifyScopedOperations(){
+ await sql.unsafe("begin");
+ try{await sql.unsafe(`DO $ops$
+DECLARE a uuid:=gen_random_uuid(); t uuid; w uuid; s uuid; q uuid; copy uuid; again uuid; report jsonb; blocked boolean;
+suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(a,'ops-'||suffix,'A') RETURNING id INTO t;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(t,'history','A',2027) RETURNING id INTO w;
+ s:=public.create_subject_student(w,a,gen_random_uuid(),'A','Student','ops-sa-'||suffix,repeat('a',64),'AAAA');
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(w,'az_history','Test','single','Test','["A","B"]','0') RETURNING id INTO q;
+ INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES(w,q,s,'0',1),(w,q,s,'1',0);
+ report:=public.subject_analytics(w,s,null,30,0,40);
+ IF report->>'responses'<>'2' OR report->>'graded_questions'<>'1' THEN RAISE EXCEPTION 'Analytics counts invalid: %',report; END IF;
+ UPDATE public.subject_questions SET active=false WHERE id=q;
+ IF public.subject_trash_page(w,'question',0,40)->>'total'<>'1' THEN RAISE EXCEPTION 'Archived question missing'; END IF;
+ copy:=public.subject_restore_content(w,a,'question',q);
+ again:=public.subject_restore_content(w,a,'question',q);
+ IF copy=q OR copy<>again OR NOT EXISTS(select 1 from public.subject_questions where id=copy and active) OR NOT EXISTS(select 1 from public.subject_questions where id=q and not active) THEN RAISE EXCEPTION 'Non-idempotent restore'; END IF;
+ IF (select count(*) from public.subject_attempts where question_id=q)<>2 THEN RAISE EXCEPTION 'Historical results changed'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_restore_content(w,gen_random_uuid(),'question',q); EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Unauthorized restore';END IF;
+ IF public.subject_monitor_page(w,'all',0,40)->>'total'<>'0' THEN RAISE EXCEPTION 'Unexpected monitor entries'; END IF;
+END $ops$;`);pass("Full scoped analytics, immutable archive restore and monitor queries");}finally{await sql.unsafe("rollback");}
+}
+async function verifyScopedBackup(){
+ await sql.unsafe("begin");
+ try{await sql.unsafe(`DO $backup_test$
+DECLARE a uuid:=gen_random_uuid(); b uuid:=gen_random_uuid(); ta uuid; tb uuid; wa uuid; wb uuid; q uuid; snap jsonb; report jsonb; blocked boolean;
+suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(a,'backup-a-'||suffix,'A') RETURNING id INTO ta;
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(b,'backup-b-'||suffix,'B') RETURNING id INTO tb;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(ta,'history','A',2027) RETURNING id INTO wa;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(tb,'history','B',2027) RETURNING id INTO wb;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(wa,'az_history','Test','single','Test','["A","B"]','0') RETURNING id INTO q;
+ snap:=public.subject_backup_snapshot(wa,a);
+ IF jsonb_array_length(snap->'tables'->'subject_questions')<>1 OR snap->'tables'?'students' THEN RAISE EXCEPTION 'Invalid scoped snapshot'; END IF;
+ DELETE FROM public.subject_questions WHERE id=q;
+ report:=public.subject_backup_restore(wa,a,snap);
+ IF report->>'inserted'<>'1' OR NOT EXISTS(select 1 from public.subject_questions where id=q and workspace_id=wa) THEN RAISE EXCEPTION 'Missing content not restored: %',report;END IF;
+ report:=public.subject_backup_restore(wa,a,snap);
+ IF report->>'inserted'<>'0' THEN RAISE EXCEPTION 'Restore not idempotent'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_backup_restore(wb,b,snap); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Cross-workspace restore accepted';END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_backup_snapshot(wa,b); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Foreign teacher snapshot accepted';END IF;
+END $backup_test$;`);pass("Scoped backup isolation, missing content recovery and idempotence");}finally{await sql.unsafe("rollback");}
+}
+async function verifyScopedLegacyFence(){
+ await sql.unsafe("begin");
+ try{
+ const [teacher]=await sql`insert into public.subject_teachers(auth_user_id,username,display_name) values(gen_random_uuid(),'fence-'||substring(replace(gen_random_uuid()::text,'-','') from 1 for 12),'Fence') returning auth_user_id`;
+ const [legacy]=await sql`insert into public.questions(question_type,prompt,context_kind,status) values('single_choice','Legacy fence fixture','none','active') returning id`;
+ await sql`select set_config('request.jwt.claim.sub',${teacher.auth_user_id},true),set_config('request.jwt.claims',${JSON.stringify({sub:teacher.auth_user_id,role:'authenticated'})},true)`;
+ await sql.unsafe("set local role authenticated");
+ const [identity]=await sql`select public.is_scoped_identity() as scoped`;
+ const rows=await sql`select id from public.questions where id=${legacy.id}`;
+ if(!identity.scoped||rows.length)throw new Error("Restricted identity could access legacy question data.");
+ await sql.unsafe("reset role");
+ pass("Direct legacy PostgREST/RLS access fenced for scoped identities");
+ }finally{await sql.unsafe("rollback");}
+}
+async function verifySelfExams(){
+ await sql.unsafe("begin");
+ try{await sql.unsafe(`DO $self_exam$
+DECLARE a uuid:=gen_random_uuid(); t uuid; w uuid; sa uuid; sb uuid; auth_a uuid:=gen_random_uuid(); auth_b uuid:=gen_random_uuid(); q uuid; protected uuid; ex uuid:=gen_random_uuid(); attempt uuid; again uuid; blocked boolean; result public.subject_exam_attempts; snap jsonb;
+suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(a,'self-'||suffix,'A') RETURNING id INTO t;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(t,'history','A',2027) RETURNING id INTO w;
+ sa:=public.create_subject_student(w,a,auth_a,'A','Student','self-a-'||suffix,repeat('a',64),'AAAA');
+ sb:=public.create_subject_student(w,a,auth_b,'B','Student','self-b-'||suffix,repeat('b',64),'BBBB');
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(w,'az_history','Test','single','Practice','["A","B"]','0') RETURNING id INTO q;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(w,'az_history','Imported Test','single','Other topic','["A","B"]','0');
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only) VALUES(w,'az_history','Test','single','Protected','["A","B"]','0',true) RETURNING id INTO protected;
+ attempt:=public.generate_subject_self_exam(w,sa,auth_a,ex,1,30,'az_history','Test',array['single'],'all');
+ again:=public.generate_subject_self_exam(w,sa,auth_a,ex,1,30,'az_history','Test',array['single'],'all');
+ IF attempt<>again OR NOT EXISTS(select 1 from public.subject_exams where id=ex and question_ids=array[q] and self_student_id=sa) THEN RAISE EXCEPTION 'Private exam selection or retry failed'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_exam_start(w,ex,sb); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Other learner started private exam';END IF;
+ blocked:=false;
+ BEGIN PERFORM public.generate_subject_self_exam(w,sa,auth_b,gen_random_uuid(),1,30,'','',array['single'],'all'); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Impersonation accepted';END IF;
+ PERFORM public.subject_exam_save(w,attempt,sa,q,'0');
+ result:=public.subject_exam_finish(w,attempt,sa,false);
+ IF result.grades->>q::text<>'1' THEN RAISE EXCEPTION 'Incorrect personal grading';END IF;
+ blocked:=false;
+ BEGIN PERFORM public.generate_subject_self_exam(w,sa,auth_a,gen_random_uuid(),1,30,'','Test',array['single'],'unanswered'); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Already answered question included';END IF;
+ snap:=public.subject_backup_snapshot(w,a);
+ IF jsonb_array_length(snap->'tables'->'subject_exams')<>0 THEN RAISE EXCEPTION 'Private learner exam in content backup';END IF;
+END $self_exam$;`);pass("Self exam random selection, protected bank, ownership, grading, retry and backup isolation");}finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifySelfExams();
+  const [subjectReady]=await sql`select public.subject_runtime_ready() as ready`;
+  if(subjectReady?.ready!==true)throw new Error("Subject readiness failed");
+  await verifyScopedLegacyFence();
+  await verifyScopedBackup();
+  await verifyScopedOperations();
+  await verifyScopedCommunication();
+  await verifyScopedOrganization();
+  await verifyScopedImportsAndMedia();
+  await verifyPlatformSubjects();
+  await verifySubjectStudentAccounts();
+  await verifySubjectLearning();
+  await verifySubjectExams();
+  await verifySubjectIsolation();
   await verifyIdempotentEventRestore();
   await verifyLessonRestoreRpc();
   await verifyPerformance();

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import shutil
 import subprocess
@@ -36,21 +37,21 @@ INLINE_OPTION_RE = re.compile(
     r"(?<!\w)([A-Ha-h])[\.)]\s*(.*?)(?=(?:\s+[A-Ha-h][\.)]\s*)|$)"
 )
 ANSWER_RE = re.compile(
-    r"^\s*(answer\s*key|answers?|cavab(?:lar)?|cevap(?:lar)?|ответы?)\s*[:\-]\s*(.*)$",
+    r"^\s*(answer\s*key|answers?|cavab(?:lar)?\s+açar[ıi]|cavablar\s+cədvəli|düzgün\s+cavablar|cavab(?:lar)?|cevap(?:lar)?|ответы?)\s*[:\-]\s*(.*)$",
     re.IGNORECASE,
 )
 ANSWER_SECTION_HEADING_RE = re.compile(
-    r"^\s*(?:answer\s*key|answers?|cavablar|cevaplar|ответы?|answers?\s+to\s+.{0,120}\b(?:test|exercise|questions?)\b)\s*:?[\s\-]*$",
+    r"^\s*(?:answer\s*key|answers?|cavab(?:lar)?\s+açar[ıi]|cavablar\s+cədvəli|düzgün\s+cavablar|cavablar|cevaplar|ответы?|answers?\s+to\s+.{0,120}\b(?:test|exercise|questions?)\b)\s*:?[\s\-]*$",
     re.IGNORECASE,
 )
 ANSWER_PAIR_RE = re.compile(r"(\d{1,4})\s*[-.:)]?\s*([A-H]|True|False|Yes|No|Not Given)", re.IGNORECASE)
 LISTENING_TASK_RE = re.compile(r"^\s*Listening\s+Task\s+(\d+)\s*:?\s*$", re.IGNORECASE | re.MULTILINE)
 
 
-def extract_document(path: Path, filename: str, mime_type: str | None) -> Extraction:
+def extract_document(path: Path, filename: str, mime_type: str | None, *, force_ocr: bool = False, ocr_language: str | None = None) -> Extraction:
     suffix = Path(filename).suffix.lower()
     if suffix == ".pdf" or mime_type == "application/pdf":
-        return _extract_pdf(path)
+        return _extract_pdf(path, force_ocr=force_ocr, ocr_language=ocr_language)
     if suffix == ".docx":
         return _extract_docx(path)
     if suffix in {".doc", ".rtf"}:
@@ -65,11 +66,11 @@ def extract_document(path: Path, filename: str, mime_type: str | None) -> Extrac
         text = path.read_text("utf-8", errors="replace")
         return Extraction("native_text", [{"page": 1, "text": text}], [], text, {"pages": 1})
     if suffix in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"} or (mime_type or "").startswith("image/"):
-        return _extract_image(path)
+        return _extract_image(path, ocr_language=ocr_language)
     raise ValueError(f"Unsupported document type: {suffix or mime_type or 'unknown'}")
 
 
-def _extract_pdf(path: Path) -> Extraction:
+def _extract_pdf(path: Path, *, force_ocr: bool = False, ocr_language: str | None = None) -> Extraction:
     doc = fitz.open(path)
     pages: list[dict[str, Any]] = []
     used_ocr = False
@@ -88,11 +89,13 @@ def _extract_pdf(path: Path) -> Extraction:
         text = native_text
         method = "native"
 
-        if len(text) < 40:
-            pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+        if force_ocr or len(text) < 40:
+            # Cap raster size even for unusual or malicious PDF page dimensions.
+            scale = min(3 if force_ocr else 2, math.sqrt(20_000_000 / max(1.0, rect.width * rect.height)))
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
             image = Image.open(io.BytesIO(pix.tobytes("png")))
-            ocr_text = pytesseract.image_to_string(image, lang=_ocr_languages()).strip()
-            if len(ocr_text) > len(text):
+            ocr_text = pytesseract.image_to_string(image, lang=_ocr_languages(ocr_language), timeout=120).strip()
+            if ocr_text and (force_ocr or len(ocr_text) > len(text)):
                 text = ocr_text
                 method = "ocr"
                 used_ocr = True
@@ -392,9 +395,12 @@ def _extract_delimited(path: Path, delimiter: str) -> Extraction:
     )
 
 
-def _extract_image(path: Path) -> Extraction:
+def _extract_image(path: Path, *, ocr_language: str | None = None) -> Extraction:
     image = Image.open(path)
-    text = pytesseract.image_to_string(image, lang=_ocr_languages()).strip()
+    if image.width * image.height > 20_000_000:
+        factor = math.sqrt(20_000_000 / (image.width * image.height))
+        image.thumbnail((max(1, int(image.width * factor)), max(1, int(image.height * factor))))
+    text = pytesseract.image_to_string(image, lang=_ocr_languages(ocr_language), timeout=120).strip()
     return Extraction("image_ocr", [{"page": 1, "text": text, "method": "ocr"}], [], text, {"pages": 1})
 
 
@@ -2258,7 +2264,7 @@ def _extract_global_answer_key(text: str) -> dict[str, str]:
         heading_match = ANSWER_SECTION_HEADING_RE.match(line)
         inline_match = ANSWER_RE.match(line)
         inline_kind = inline_match.group(1).casefold() if inline_match else ""
-        if heading_match or inline_kind.startswith("answer key") or inline_kind.startswith("answers"):
+        if heading_match or inline_kind.startswith("answer key") or inline_kind.startswith("answers") or inline_kind in {"cavablar", "cavab açarı", "cavablar açarı", "cavablar cədvəli", "düzgün cavablar", "cevaplar", "ответы"}:
             active = True
             # Compact answers can appear on an explicit answer heading line.
             if inline_match:
@@ -2448,7 +2454,7 @@ def _questions_from_text(
             if (
                 answer_kind.startswith("answers")
                 or answer_kind.startswith("answer key")
-                or answer_kind in {"cavablar", "cevaplar", "ответы"}
+                or answer_kind in {"cavablar", "cavab açarı", "cavablar açarı", "cavablar cədvəli", "düzgün cavablar", "cevaplar", "ответы"}
             ):
                 if current:
                     questions.append(current)
@@ -2640,6 +2646,7 @@ def _questions_from_text(
             }
             confidence = 0.75 if answer else 0.55
 
+        payload["source_question_number"] = int(number)
         out.append(
             {
                 "item_type": "question",
@@ -2903,6 +2910,7 @@ def _questions_from_sheet(
     return out
 
 
-def _ocr_languages() -> str:
-    # Tesseract falls back to English if a configured language pack is unavailable.
-    return "aze+eng+rus+tur"
+def _ocr_languages(requested: str | None = None) -> str:
+    # The Docker image ships these language packs. Do not pass arbitrary flags.
+    allowed = {"aze", "eng", "aze+eng", "aze+eng+rus+tur", "rus", "tur"}
+    return requested if requested in allowed else "aze+eng+rus+tur"

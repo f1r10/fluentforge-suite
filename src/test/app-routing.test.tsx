@@ -14,4 +14,10 @@ describe("App routing", () => {
 
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
+
+  it("matches the authenticated subject portal", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+    expect(router.matchRoutes("/subjects").at(-1)?.routeId).toBe("/subjects");
+    for (const path of ["/admin","/history","/english"]) expect(router.matchRoutes(path).at(-1)?.routeId).toBe(path);
+  });
 });
