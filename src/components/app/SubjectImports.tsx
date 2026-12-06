@@ -11,7 +11,7 @@ import type {Workspace} from "@/lib/subjects";
 import {SubjectQuestionFields} from "./SubjectQuestionEditor";
 const field="w-full rounded-md border border-input bg-background p-2 text-sm";
 const PAGE=8;
-export function SubjectImports({workspace,userId}:{workspace:Workspace;userId:string}){
+export function SubjectImports({workspace,userId,forceOcrDefault=false,situationDefault=false}:{workspace:Workspace;userId:string;forceOcrDefault?:boolean;situationDefault?:boolean}){
  const {t}=useI18n();const qc=useQueryClient();
  const key=["subject-imports",userId,workspace.id];
  const jobs=useQuery({queryKey:key,queryFn:()=>listSubjectImports({data:{workspaceId:workspace.id}}),retry:false});
@@ -32,13 +32,13 @@ export function SubjectImports({workspace,userId}:{workspace:Workspace;userId:st
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setUploading(false);}
  }
  return <section data-testid="subject-imports" className="space-y-5">
-  <div className="rounded-xl border bg-card p-5 space-y-3"><h2 className="flex items-center gap-2 text-lg font-semibold"><FileUp className="h-5 w-5"/>{t("subject_import_title")}</h2><p className="text-sm text-muted-foreground">{t("subject_import_hint")}</p>
+  <div className="rounded-xl border bg-card p-5 space-y-3"><h2 className="flex items-center gap-2 text-lg font-semibold"><FileUp className="h-5 w-5"/>{t("subject_import_title")}</h2><p className="text-sm text-muted-foreground">{t("subject_import_hint")}</p>{situationDefault&&<p className="text-sm text-muted-foreground">{t("subject_import_situation_hint")}</p>
    <form onSubmit={upload} className="grid gap-3 md:grid-cols-2">
     <label className="grid gap-1 text-sm">{t("subject_import_file")}<Input type="file" name="source" required accept={SUBJECT_IMPORT_EXTENSIONS.map(e=>"."+e).join(",")}/></label>
     <label className="grid gap-1 text-sm">{t("subject_topic")}<Input name="topic" required maxLength={150}/></label>
     {workspace.subject==="history"&&<label className="grid gap-1 text-sm">{t("subject_history")}<select className={field} name="strand"><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></select></label>}
     <label className="grid gap-1 text-sm">{t("subject_import_ocr_language")}<select name="ocrLanguage" className={field} defaultValue={workspace.subject==="history"?"aze+eng":"eng"}><option value="aze">Azərbaycan dili</option><option value="aze+eng">Azərbaycan dili + English</option><option value="eng">English</option><option value="rus">Русский</option><option value="tur">Türkçe</option><option value="aze+eng+rus+tur">{t("subject_import_ocr_multi")}</option></select></label>
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="forceOcr"/>{t("subject_import_force_ocr")}</label>
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="forceOcr" defaultChecked={forceOcrDefault}/>{t("subject_import_force_ocr")}</label>
     <Button className="self-end" disabled={uploading}>{t(uploading?"uploading":"subject_import_start")}</Button>
    </form>{error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
   </div>

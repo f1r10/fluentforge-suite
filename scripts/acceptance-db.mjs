@@ -139,6 +139,7 @@ async function verifySchemaSecurity() {
     "subject_backup_snapshot",
     "subject_backup_restore",
     "subject_runtime_ready",
+    "generate_subject_self_exam",
   ];
   const functionRows = await sql`
     select
@@ -1372,8 +1373,40 @@ async function verifyScopedLegacyFence(){
  pass("Direct legacy PostgREST/RLS access fenced for scoped identities");
  }finally{await sql.unsafe("rollback");}
 }
+async function verifySelfExams(){
+ await sql.unsafe("begin");
+ try{await sql.unsafe(`DO $self_exam$
+DECLARE a uuid:=gen_random_uuid(); t uuid; w uuid; sa uuid; sb uuid; auth_a uuid:=gen_random_uuid(); auth_b uuid:=gen_random_uuid(); q uuid; protected uuid; ex uuid:=gen_random_uuid(); attempt uuid; again uuid; blocked boolean; result public.subject_exam_attempts; snap jsonb;
+suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(a,'self-'||suffix,'A') RETURNING id INTO t;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(t,'history','A',2027) RETURNING id INTO w;
+ sa:=public.create_subject_student(w,a,auth_a,'A','Student','self-a-'||suffix,repeat('a',64),'AAAA');
+ sb:=public.create_subject_student(w,a,auth_b,'B','Student','self-b-'||suffix,repeat('b',64),'BBBB');
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(w,'az_history','Test','single','Practice','["A","B"]','0') RETURNING id INTO q;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only) VALUES(w,'az_history','Test','single','Protected','["A","B"]','0',true) RETURNING id INTO protected;
+ attempt:=public.generate_subject_self_exam(w,sa,auth_a,ex,1,30,'az_history','Test',array['single'],'all');
+ again:=public.generate_subject_self_exam(w,sa,auth_a,ex,1,30,'az_history','Test',array['single'],'all');
+ IF attempt<>again OR NOT EXISTS(select 1 from public.subject_exams where id=ex and question_ids=array[q] and self_student_id=sa) THEN RAISE EXCEPTION 'Private exam selection or retry failed'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_exam_start(w,ex,sb); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Other learner started private exam';END IF;
+ blocked:=false;
+ BEGIN PERFORM public.generate_subject_self_exam(w,sa,auth_b,gen_random_uuid(),1,30,'','',array['single'],'all'); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Impersonation accepted';END IF;
+ PERFORM public.subject_exam_save(w,attempt,sa,q,'0');
+ result:=public.subject_exam_finish(w,attempt,sa,false);
+ IF result.grades->>q::text<>'1' THEN RAISE EXCEPTION 'Incorrect personal grading';END IF;
+ blocked:=false;
+ BEGIN PERFORM public.generate_subject_self_exam(w,sa,auth_a,gen_random_uuid(),1,30,'','',array['single'],'unanswered'); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Already answered question included';END IF;
+ snap:=public.subject_backup_snapshot(w,a);
+ IF jsonb_array_length(snap->'tables'->'subject_exams')<>0 THEN RAISE EXCEPTION 'Private learner exam in content backup';END IF;
+END $self_exam$;`);pass("Self exam random selection, protected bank, ownership, grading, retry and backup isolation");}finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifySelfExams();
   const [subjectReady]=await sql`select public.subject_runtime_ready() as ready`;
   if(subjectReady?.ready!==true)throw new Error("Subject readiness failed");
   await verifyScopedLegacyFence();

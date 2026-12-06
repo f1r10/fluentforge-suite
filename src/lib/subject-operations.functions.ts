@@ -22,7 +22,7 @@ export const getSubjectMonitor=createServerFn({method:"GET"}).middleware([requir
 export const archiveSubjectExam=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
 .inputValidator(d=>scope.extend({examId:id}).parse(d)).handler(async({context,data})=>{
  const {scopedWorkspace}=await import("./subjects.server");const {db}=await scopedWorkspace(context,data.workspaceId,true);
- const r=await db.from("subject_exams").update({active:false}).eq("workspace_id",data.workspaceId).eq("id",data.examId).select("id").single();
+ const r=await db.from("subject_exams").update({active:false}).is("self_student_id",null).eq("workspace_id",data.workspaceId).eq("id",data.examId).select("id").single();
  if(r.error)throw new Error(r.error.message);return {ok:true};
 });
 export const listSubjectTrash=createServerFn({method:"GET"}).middleware([requireSupabaseAuth])
