@@ -22,7 +22,7 @@ export const importDraftSchema=z.object({
   mediaId:z.string().uuid().optional(),
 });
 export type ImportDraft=z.infer<typeof importDraftSchema>;
-export type ImportCandidate={draft:ImportDraft;page:number|null;sheet:string|null;confidence:number|null;warnings:string[];crop:{x:number;y:number;width:number;height:number}|null};
+export type ImportCandidate={draft:ImportDraft;sourceNumber?:number;optionIds?:string[];page:number|null;sheet:string|null;confidence:number|null;warnings:string[];crop:{x:number;y:number;width:number;height:number}|null};
 export type ImportJob={id:string;original_filename:string;size_bytes:number;strand:ImportDraft["strand"];topic:string;status:"uploading"|"starting"|"queued"|"processing"|"review"|"committed"|"failed";progress:number;extraction_method:string|null;error:string|null;created_at:string;revision:number;imported_count:number;duplicate_count:number};
 const obj=(v:unknown):Record<string,unknown>=>v&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
 const str=(v:unknown,max:number)=>typeof v==="string"?v.slice(0,max):"";
@@ -39,6 +39,7 @@ export function normalizeImportCandidates(items:ProcessingImportItem[], defaults
     const validKeys=positions.length>0&&positions.every(i=>i>=0)&&new Set(positions).size===positions.length;
     const context=obj(p.import_context);
     const warnings:Array<string>=[];
+    if(new Set(options.map(o=>o.id.toLowerCase())).size!==options.length)warnings.push("Duplicate source option labels; verify the original and repair the choices manually.");
     if(originalOptions.length>6)warnings.push("More than six options; edit manually before publishing.");
     if(!validKeys)warnings.push("No unambiguous extracted answer. Enter a verified answer.");
     if(Array.isArray(context.assets)&&context.assets.length)warnings.push("Source contains visual assets. Check whether the question needs an image or table.");
@@ -46,7 +47,7 @@ export function normalizeImportCandidates(items:ProcessingImportItem[], defaults
     if(options.length<2)warnings.push("Non-choice question: choose its type and provide a source and model answer, or rewrite its options.");
     const kind=positions.length>1&&validKeys?"multi_select":options.length<2?"source_written":"single";
     const reference=defaults.filename+(item.page?" · p. "+item.page:item.sheet?" · "+item.sheet:"");
-    return {draft:{index,selected:false,strand:defaults.strand,topic:defaults.topic,kind,prompt:str(p.prompt,5000),options:options.map(o=>o.text),key:validKeys?positions.map(i=>String.fromCharCode(65+i)).join(", "):"",sourceText:"",sourceReference:reference.slice(0,1000),explanation:str(p.explanation,5000),examOnly:false,checked:false},page:item.page??null,sheet:item.sheet??null,confidence:typeof item.confidence==="number"?item.confidence:null,warnings,crop:item.crop??null};
+    return {sourceNumber:typeof p.source_question_number==="number"&&Number.isInteger(p.source_question_number)?p.source_question_number:undefined,optionIds:options.map(o=>o.id),draft:{index,selected:false,strand:defaults.strand,topic:defaults.topic,kind,prompt:str(p.prompt,5000),options:options.map(o=>o.text),key:validKeys?positions.map(i=>String.fromCharCode(65+i)).join(", "):"",sourceText:"",sourceReference:reference.slice(0,1000),explanation:str(p.explanation,5000),examOnly:false,checked:false},page:item.page??null,sheet:item.sheet??null,confidence:typeof item.confidence==="number"?item.confidence:null,warnings,crop:item.crop??null};
   });
 }
 export function draftToQuestion(d:ImportDraft,workspace:Pick<Workspace,"id"|"subject">){
@@ -64,4 +65,32 @@ export function readyImportRows(drafts:ImportDraft[],candidates:ImportCandidate[
     if(!candidates.some(c=>c.draft.index===d.index)||!d.checked)throw new Error("Confirm source and answer verification for every selected question.");
     return draftToQuestion(d,workspace);
   });
+}
+
+/** Map an explicitly numbered key by the printed question number, never extraction order.
+ * Reject malformed or duplicate keys rather than guessing; changed option lists
+ * and duplicate source numbers or labels require individual review. */
+export function applyNumberedImportKeys(drafts:ImportDraft[], candidates:ImportCandidate[], input:string){
+  const answers=new Map<number,string>();
+  const pairs=input.trim().split(/[\s,;]+/).filter(Boolean);
+  // Accept 1A, 1-A, 1:A and 1. A (with optional spaces).
+  const normalized=input.trim().replace(/(\d+)\s*[.:)\-]?\s*([A-Fa-f])(?=\s|[,;]|$)/g,"$1:$2");
+  if(!pairs.length)throw new Error("Enter a numbered answer key.");
+  for(const token of normalized.split(/[\s,;]+/).filter(Boolean)){
+    const m=/^(\d+):([A-Fa-f])$/.exec(token);
+    if(!m)throw new Error("Invalid answer entry: "+token);
+    const n=Number(m[1]);if(!Number.isSafeInteger(n)||n<1||answers.has(n))throw new Error("Invalid or repeated question number: "+m[1]);
+    answers.set(n,m[2].toUpperCase());
+  }
+  const applied=new Set<number>();
+  const result=drafts.map(d=>{
+    const c=candidates.find(c=>c.draft.index===d.index), n=c?.sourceNumber;
+    if(!c||n==null||!answers.has(n)||candidates.filter(c=>c.sourceNumber===n).length!==1||d.kind!=="single"||JSON.stringify(d.options)!==JSON.stringify(c.draft.options))return d;
+    const ids=c.optionIds??[];
+    const matches=ids.map((id,i)=>id.toUpperCase()===answers.get(n)?i:-1).filter(i=>i>=0);
+    if(new Set(ids.map(id=>id.toUpperCase())).size!==ids.length||matches.length!==1||!d.options[matches[0]])return d;
+    applied.add(n);
+    return {...d,key:String.fromCharCode(65+matches[0]),checked:false,selected:false};
+  });
+  return {drafts:result,applied:applied.size,unmatched:[...answers.keys()].filter(n=>!applied.has(n))};
 }
