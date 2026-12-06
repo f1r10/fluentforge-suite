@@ -334,7 +334,10 @@ async function gotoHydrated(page, path) {
     await historyPage.getByTestId("subject-nav-questions").click();
     await historyPage.getByText("Imported historical fixture?",{exact:true}).waitFor({timeout:20000});
     console.log("[ok] scoped processing-service CSV extraction, teacher review and publication");
-    await historyPage.getByTestId("subject-nav-sources").click();
+    await historyPage.getByTestId("subject-bank-ocr").click();
+    await imports.locator('[name="forceOcr"]').waitFor();
+    assert(await imports.locator('[name="forceOcr"]').isChecked(),"Question bank OCR entry point must default to forced OCR");
+    await imports.locator('[name="forceOcr"]').uncheck(); // native PDF fixture; real image-only OCR is tested separately in processing-service
     await imports.locator('[name="topic"]').fill("PDF import");
     await imports.locator('[name="source"]').setInputFiles({name:"history-native-test.pdf",mimeType:"application/pdf",buffer:minimalPdfBuffer()});
     await imports.getByRole("button",{name:"Scan and extract questions",exact:true}).click();
@@ -414,7 +417,7 @@ async function gotoHydrated(page, path) {
     await personalExam.getByText("Saved answers: 1/1",{exact:true}).waitFor({timeout:20000});
     await personalExam.getByRole("button",{name:"Submit exam",exact:true}).click();
     await personalExam.getByRole("button",{name:"Submit exam",exact:true}).click();
-    await personalExam.getByText("1/1 · Pending review: 0",{exact:true}).waitFor({timeout:20000});
+    await personalExam.getByText("1/1 · Awaiting teacher review: 0",{exact:true}).waitFor({timeout:20000});
     console.log("[ok] learner generates and grades private timed mock exam");
     await historyStudentPage.getByTestId("subject-nav-inbox").click();
     const learnerInbox=historyStudentPage.getByTestId("subject-inbox");

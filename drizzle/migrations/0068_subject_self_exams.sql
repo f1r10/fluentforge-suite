@@ -58,7 +58,7 @@ create function public.generate_subject_self_exam(p_workspace uuid,p_student uui
 language plpgsql security definer set search_path='' as $$
 declare chosen uuid[]; existing public.subject_exams; attempt public.subject_exam_attempts; pending public.subject_exam_attempts;
 begin
- if not public.subject_communication_actor(p_workspace,p_actor,p_student) then raise exception 'Forbidden'; end if;
+ if p_student is null or not public.subject_communication_actor(p_workspace,p_actor,p_student) then raise exception 'Forbidden'; end if;
  if p_count is null or p_count not between 1 and 60 or p_duration is null or p_duration not between 1 and 180
  or p_strand not in ('','english','az_history','world_history') or length(p_topic)>150
  or cardinality(p_kinds) not between 1 and 4 or not p_kinds <@ array['single','multi_select','chronology','source_written']::text[]

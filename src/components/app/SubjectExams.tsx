@@ -7,7 +7,7 @@ import { useI18n } from "@/lib/i18n";
 import type { Answer, SubjectQuestion, TeacherQuestion, SubjectEnrollment } from "@/lib/subjects";
 import {archiveSubjectExam} from "@/lib/subject-operations.functions";
 import {listSubjectQuestions} from "@/lib/subjects.functions";
-import { examSummary,questionDistribution,type SubjectExamAttempt,type ExamSession } from "@/lib/subject-exams";
+import { examSummary,questionDistribution,type SubjectExamAttempt,type ExamSession,type SelfExamFilters } from "@/lib/subject-exams";
 import { generateSubjectSelfExam, listSubjectExams,publishSubjectExam,startSubjectExam,getSubjectExamSession,saveSubjectExamAnswer,finishSubjectExam,reviewSubjectExamAnswer } from "@/lib/subject-exams.functions";
 
 const field="w-full rounded-md border border-input bg-background p-2 text-sm";
@@ -120,11 +120,10 @@ function ExamReview({attempt,count,questions,name,busy,review}:{attempt:SubjectE
   </details>;
 }
 
-type SelfFilters=Omit<import("zod").z.infer<typeof import("@/lib/subject-exams").selfExamSchema>,"workspaceId"|"requestId">;
-function SelfExamBuilder({subject,busy,active,generate}:{subject:"history"|"english";busy:boolean;active:boolean;generate:(filters:SelfFilters)=>Promise<void>}){
+function SelfExamBuilder({subject,busy,active,generate}:{subject:"history"|"english";busy:boolean;active:boolean;generate:(filters:SelfExamFilters)=>Promise<void>}){
  const {t}=useI18n();
- const [kinds,setKinds]=useState<SelfFilters["kinds"]>(["single","multi_select","chronology","source_written"]);
- function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);void generate({count:Number(f.get("count")),duration:Number(f.get("duration")),strand:String(f.get("strand")) as SelfFilters["strand"],topic:String(f.get("topic")),history:String(f.get("history")) as SelfFilters["history"],kinds});}
+ const [kinds,setKinds]=useState<SelfExamFilters["kinds"]>(["single","multi_select","chronology","source_written"]);
+ function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);void generate({count:Number(f.get("count")),duration:Number(f.get("duration")),strand:String(f.get("strand")) as SelfExamFilters["strand"],topic:String(f.get("topic")),history:String(f.get("history")) as SelfExamFilters["history"],kinds});}
  return <form data-testid="subject-self-exam-builder" className="space-y-4 rounded-lg border bg-background p-4" onSubmit={submit}>
  <h3 className="font-semibold">{t("subject_self_create")}</h3>
  <div className="grid gap-3 sm:grid-cols-2">

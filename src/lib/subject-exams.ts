@@ -27,3 +27,5 @@ export const selfExamSchema=z.object({
  kinds:z.array(z.enum(["single","multi_select","chronology","source_written"])).min(1).max(4).refine(v=>new Set(v).size===v.length),
  history:z.enum(["all","unanswered","incorrect"]).default("all"),
 });
+
+export type SelfExamFilters=Omit<z.infer<typeof selfExamSchema>,"workspaceId"|"requestId">;
