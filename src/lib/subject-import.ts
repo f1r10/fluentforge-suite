@@ -22,7 +22,7 @@ export const importDraftSchema=z.object({
   mediaId:z.string().uuid().optional(),
 });
 export type ImportDraft=z.infer<typeof importDraftSchema>;
-export type ImportCandidate={draft:ImportDraft;sourceNumber?:number;optionIds?:string[];page:number|null;sheet:string|null;confidence:number|null;warnings:string[];crop:{x:number;y:number;width:number;height:number}|null};
+export type ImportCandidate={draft:ImportDraft;sourceNumber?:number;optionIds?:string[];visualRequired?:boolean;page:number|null;sheet:string|null;confidence:number|null;warnings:string[];crop:{x:number;y:number;width:number;height:number}|null};
 export type ImportJob={id:string;original_filename:string;size_bytes:number;strand:ImportDraft["strand"];topic:string;status:"uploading"|"starting"|"queued"|"processing"|"review"|"committed"|"failed";progress:number;extraction_method:string|null;error:string|null;created_at:string;revision:number;imported_count:number;duplicate_count:number};
 const obj=(v:unknown):Record<string,unknown>=>v&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
 const str=(v:unknown,max:number)=>typeof v==="string"?v.slice(0,max):"";
@@ -47,7 +47,7 @@ export function normalizeImportCandidates(items:ProcessingImportItem[], defaults
     if(options.length<2)warnings.push("Non-choice question: choose its type and provide a source and model answer, or rewrite its options.");
     const kind=positions.length>1&&validKeys?"multi_select":options.length<2?"source_written":"single";
     const reference=defaults.filename+(item.page?" · p. "+item.page:item.sheet?" · "+item.sheet:"");
-    return {sourceNumber:typeof p.source_question_number==="number"&&Number.isInteger(p.source_question_number)?p.source_question_number:undefined,optionIds:options.map(o=>o.id),draft:{index,selected:false,strand:defaults.strand,topic:defaults.topic,kind,prompt:str(p.prompt,5000),options:options.map(o=>o.text),key:validKeys?positions.map(i=>String.fromCharCode(65+i)).join(", "):"",sourceText:"",sourceReference:reference.slice(0,1000),explanation:str(p.explanation,5000),examOnly:false,checked:false},page:item.page??null,sheet:item.sheet??null,confidence:typeof item.confidence==="number"?item.confidence:null,warnings,crop:item.crop??null};
+    return {visualRequired:p.visual_required===true,sourceNumber:typeof p.source_question_number==="number"&&Number.isInteger(p.source_question_number)?p.source_question_number:undefined,optionIds:options.map(o=>o.id),draft:{index,selected:false,strand:defaults.strand,topic:defaults.topic,kind,prompt:str(p.prompt,5000),options:options.map(o=>o.text),key:validKeys?positions.map(i=>String.fromCharCode(65+i)).join(", "):"",sourceText:"",sourceReference:reference.slice(0,1000),explanation:str(p.explanation,5000),examOnly:false,checked:false},page:item.page??null,sheet:item.sheet??null,confidence:typeof item.confidence==="number"?item.confidence:null,warnings,crop:item.crop??null};
   });
 }
 export function draftToQuestion(d:ImportDraft,workspace:Pick<Workspace,"id"|"subject">){
@@ -62,7 +62,9 @@ export function readyImportRows(drafts:ImportDraft[],candidates:ImportCandidate[
   if(!selected.length)throw new Error("Select at least one reviewed question.");
   if(new Set(selected.map(d=>d.index)).size!==selected.length)throw new Error("Duplicate review row.");
   return selected.map(d=>{
-    if(!candidates.some(c=>c.draft.index===d.index)||!d.checked)throw new Error("Confirm source and answer verification for every selected question.");
+    const candidate=candidates.find(c=>c.draft.index===d.index);
+    if(!candidate||!d.checked)throw new Error("Confirm source and answer verification for every selected question.");
+    if(candidate.visualRequired&&!d.mediaId)throw new Error("Attach the original question image before publishing a visual question.");
     return draftToQuestion(d,workspace);
   });
 }
