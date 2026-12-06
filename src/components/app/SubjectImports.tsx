@@ -5,7 +5,7 @@ import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {useI18n} from "@/lib/i18n";
 import {supabase} from "@/integrations/supabase/client";
-import {createSubjectImportUpload,startSubjectImport,listSubjectImports,syncSubjectImport,saveSubjectImportReview,commitSubjectImport,previewSubjectImportCrop} from "@/lib/subject-import.functions";
+import {createSubjectImportUpload,startSubjectImport,listSubjectImports,syncSubjectImport,saveSubjectImportReview,commitSubjectImport,previewSubjectImportCrop,saveSubjectImportCropMedia} from "@/lib/subject-import.functions";
 import {MAX_SUBJECT_IMPORT_BYTES,SUBJECT_IMPORT_EXTENSIONS,draftToQuestion,type ImportDraft,type ImportCandidate,type ImportJob} from "@/lib/subject-import";
 import type {Workspace} from "@/lib/subjects";
 import {SubjectQuestionFields} from "./SubjectQuestionEditor";
@@ -52,15 +52,15 @@ export function SubjectImports({workspace,userId}:{workspace:Workspace;userId:st
    {job.data.job.extraction_method&&<p className="text-xs text-muted-foreground">{t("subject_import_method")}: {job.data.job.extraction_method}</p>}
    {job.data.job.error&&<p role="alert" className="text-sm text-destructive">{job.data.job.error}</p>}
    {job.data.job.status==="uploading"&&<Button variant="outline" onClick={()=>{void startSubjectImport({data:{workspaceId:workspace.id,jobId}}).then(()=>job.refetch()).catch(e=>setError(String(e)));}}>{t("subject_import_start")}</Button>}
-   {job.data.job.status==="review"&&<Review key={jobId+":"+job.data.job.revision} workspace={workspace} job={job.data.job} initial={job.data.drafts} candidates={job.data.candidates} refresh={async()=>{await Promise.all([qc.invalidateQueries({queryKey:key}),qc.invalidateQueries({queryKey:["subjects",userId]})]);}}/>}
+   {job.data.job.status==="review"&&<Review key={jobId+":"+job.data.job.revision} workspace={workspace} job={job.data.job} initial={job.data.drafts} candidates={job.data.candidates} refresh={async()=>{await Promise.all([qc.invalidateQueries({queryKey:key}),qc.invalidateQueries({queryKey:["subjects"]})]);}}/>}
    {job.data.job.status==="committed"&&<p className="flex items-center gap-2 text-sm"><CheckCircle2 className="h-5 w-5 text-green-600"/>{t("subject_import_published")}: {job.data.job.imported_count} · {t("subject_import_duplicates")}: {job.data.job.duplicate_count}</p>}
   </div>}
  </section>;
 }
 function Review({workspace,job,initial,candidates,refresh}:{workspace:Workspace;job:ImportJob;initial:ImportDraft[];candidates:ImportCandidate[];refresh:()=>Promise<void>}){
- const {t}=useI18n();const [drafts,setDrafts]=useState(initial);const [page,setPage]=useState(0);const [filter,setFilter]=useState("");const [unreviewed,setUnreviewed]=useState(false);
+ const {t}=useI18n();const qc=useQueryClient();const [drafts,setDrafts]=useState(initial);const [page,setPage]=useState(0);const [filter,setFilter]=useState("");const [unreviewed,setUnreviewed]=useState(false);
  const [preview,setPreview]=useState<{index:number;base64:string}|null>(null);const [previewError,setPreviewError]=useState("");
- const [confirm,setConfirm]=useState(false);
+ const [confirm,setConfirm]=useState(false);const [cropBusy,setCropBusy]=useState(false);
  const input={workspaceId:workspace.id,jobId:job.id,revision:job.revision,drafts};
  const save=useMutation({mutationFn:()=>saveSubjectImportReview({data:input}),onSuccess:refresh});
  const publish=useMutation({mutationFn:()=>commitSubjectImport({data:input}),onSuccess:refresh});
@@ -78,8 +78,8 @@ function Review({workspace,job,initial,candidates,refresh}:{workspace:Workspace;
   {filtered.slice(Math.min(page,pageCount-1)*PAGE,(Math.min(page,pageCount-1)+1)*PAGE).map(d=>{const c=candidates.find(c=>c.draft.index===d.index);return <article key={d.index} className="space-y-3 rounded-lg border p-4" data-testid="subject-import-candidate">
    <div className="flex flex-wrap justify-between items-center gap-2"><strong>#{d.index+1} {c?.page?"· p. "+c.page:c?.sheet?"· "+c.sheet:""} {c?.confidence!=null?"· "+Math.round(c.confidence*100)+"%":""}</strong><label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={d.selected} onChange={e=>update({...d,selected:e.target.checked})}/>{t("subject_import_include")}</label></div>
    {c?.warnings.map((w,i)=><p key={i} className="rounded bg-muted p-2 text-xs">{w}</p>)}
-   {c?.crop&&c.page&&job.original_filename.toLowerCase().endsWith(".pdf")&&<Button type="button" variant="outline" size="sm" onClick={()=>{setPreviewError("");setPreview(null);void previewSubjectImportCrop({data:{workspaceId:workspace.id,jobId:job.id,index:d.index}}).then(r=>setPreview({index:d.index,base64:r.base64})).catch(e=>setPreviewError(e instanceof Error?e.message:String(e)));}}>{t("subject_import_preview")}</Button>}
-   {preview?.index===d.index&&<img alt="Original document crop" className="max-w-full rounded border" src={"data:image/png;base64,"+preview.base64}/>}
+   {c?.page&&job.original_filename.toLowerCase().endsWith(".pdf")&&<Button type="button" variant="outline" size="sm" onClick={()=>{setPreviewError("");setPreview(null);void previewSubjectImportCrop({data:{workspaceId:workspace.id,jobId:job.id,index:d.index}}).then(r=>setPreview({index:d.index,base64:r.base64})).catch(e=>setPreviewError(e instanceof Error?e.message:String(e)));}}>{t("subject_import_preview")}</Button>}
+   {preview?.index===d.index&&<div className="space-y-2"><img alt="Original document crop" className="max-w-full rounded border" src={"data:image/png;base64,"+preview.base64}/><p className="text-xs text-muted-foreground">{t("subject_import_crop_warning")}</p><Button type="button" variant="outline" size="sm" disabled={cropBusy} onClick={()=>{setCropBusy(true);setPreviewError("");void saveSubjectImportCropMedia({data:{workspaceId:workspace.id,jobId:job.id,index:d.index}}).then(async r=>{update({...d,mediaId:r.mediaId,checked:false});await qc.invalidateQueries({queryKey:["subject-media",workspace.id]});}).catch(e=>setPreviewError(e instanceof Error?e.message:String(e))).finally(()=>setCropBusy(false));}}>{t("subject_import_crop_attach")}</Button></div>}
    <SubjectQuestionFields workspace={workspace} draft={d} onChange={update} importMode/>
    <label className="flex items-start gap-2 rounded border p-2 text-sm"><input type="checkbox" checked={d.checked} onChange={e=>update({...d,checked:e.target.checked})}/>{t("subject_import_confirm_question")}</label>
   </article>;})}

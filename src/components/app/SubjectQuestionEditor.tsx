@@ -6,6 +6,7 @@ import {Textarea} from "@/components/ui/textarea";
 import {useI18n} from "@/lib/i18n";
 import {draftToQuestion,type ImportDraft} from "@/lib/subject-import";
 import {publishSubjectQuestion} from "@/lib/subjects.functions";
+import {SubjectMediaPicker} from "./SubjectMedia";
 import type {Workspace} from "@/lib/subjects";
 
 const field="w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
@@ -45,6 +46,7 @@ export function SubjectQuestionFields({draft,onChange,workspace,situation,import
    {draft.kind==="chronology"&&<div className="space-y-2 border-t pt-3"><p className="text-sm font-semibold">{t("subject_editor_order")}</p>{order.map((i,position)=><div key={i} className="flex items-center gap-2 rounded bg-muted/40 p-2 text-sm"><span>{position+1}. {letter(i)}. {draft.options[i]||"—"}</span><div className="ml-auto flex gap-1"><Button type="button" size="icon" variant="ghost" disabled={position===0} aria-label={t("subject_editor_up")+" "+letter(i)} onClick={()=>moveOrder(position,-1)}><ArrowUp className="h-4 w-4"/></Button><Button type="button" size="icon" variant="ghost" disabled={position===order.length-1} aria-label={t("subject_editor_down")+" "+letter(i)} onClick={()=>moveOrder(position,1)}><ArrowDown className="h-4 w-4"/></Button></div></div>)}<Button type="button" size="sm" variant="outline" onClick={()=>set({key:order.map(letter).join(", ")})}>{t("subject_editor_confirm_order")}</Button></div>}
    <label className="grid gap-1 text-sm">{t("subject_key")}<Input name="key" value={draft.key} onChange={e=>set({key:e.target.value})} placeholder={draft.kind==="single"?"A":draft.kind==="multi_select"?"A, C":"B, A, C"} maxLength={100}/></label>
   </section>}
+  <SubjectMediaPicker workspaceId={workspace.id} value={draft.mediaId} onChange={mediaId=>set({mediaId})}/>
   <label className="grid gap-1 text-sm font-medium">{t("subject_source")}<Textarea name="source" value={draft.sourceText} onChange={e=>set({sourceText:e.target.value})} required={draft.kind==="source_written"} maxLength={10000}/></label>
   {draft.kind==="source_written"&&<label className="grid gap-1 text-sm font-medium">{t("subject_key")}<Textarea name="key" value={draft.key} onChange={e=>set({key:e.target.value})} required maxLength={5000}/></label>}
   <div className="grid gap-3 md:grid-cols-2"><label className="grid gap-1 text-sm">{t("subject_reference")}<Input name="reference" value={draft.sourceReference} onChange={e=>set({sourceReference:e.target.value})} maxLength={1000}/></label><label className="grid gap-1 text-sm">{t("subject_explanation")}<Textarea name="explanation" value={draft.explanation} onChange={e=>set({explanation:e.target.value})} maxLength={5000}/></label></div>

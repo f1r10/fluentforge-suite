@@ -292,6 +292,13 @@ async function gotoHydrated(page, path) {
       assert(await questionForm.count()===1,"Subject question form duplicated after publishing");
       await historyPage.waitForFunction(()=>document.querySelector('[data-testid="subject-question-form"] [name="prompt"]')?.value==="");
     }
+    await historyPage.getByTestId("subject-nav-media").click();
+    const scopedMedia=historyPage.getByTestId("subject-media-library");
+    await scopedMedia.locator('[name="media"]').setInputFiles({name:"history-map-fixture.png",mimeType:"image/png",buffer:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1cAAAAASUVORK5CYII=","base64")});
+    await scopedMedia.locator('[name="title"]').fill("History map fixture");
+    await scopedMedia.getByRole("button",{name:"Upload media",exact:true}).click();
+    await scopedMedia.getByRole("img",{name:"History map fixture",exact:true}).waitFor({timeout:30000});
+    console.log("[ok] scoped image upload and private preview");
     await addHistoryQuestion("History practice fixture",false);
     await historyPage.getByTestId("subject-nav-sources").click();
     const imports=historyPage.getByTestId("subject-imports");
