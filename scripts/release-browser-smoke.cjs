@@ -301,6 +301,7 @@ async function gotoHydrated(page, path) {
     await lessonForm.locator('[name="title"]').fill("History release lesson");
     await lessonForm.locator('[name="body"]').fill("Original lesson content for browser acceptance.");
     await lessonForm.locator('[name="timeline"]').fill("1918 | Timeline fixture");
+    await lessonForm.locator('[name="attachment"]').setInputFiles({name:"history-fixture.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4\n%%EOF\n")});
     await lessonForm.getByRole("button",{name:"Publish lesson",exact:true}).click();
     await learningSection.getByRole("button",{name:/History release lesson/}).waitFor({timeout:20000});
     await addHistoryQuestion("Protected history test fixture",true);
@@ -340,6 +341,12 @@ async function gotoHydrated(page, path) {
     await historyStudentPage.waitForFunction(()=>document.querySelector('[data-testid="subject-learning"] [role="progressbar"][aria-label="Chronology"]')?.getAttribute("aria-valuenow")==="100");
     await learning.getByRole("button",{name:/History release lesson/}).click();
     await learning.getByText("Timeline fixture",{exact:true}).waitFor({timeout:20000});
+    await learning.getByRole("button",{name:"Request private document",exact:true}).click();
+    const fileLink=learning.getByTestId("subject-pdf-download");
+    await fileLink.waitFor({timeout:20000});
+    const pdfResponse=await historyStudentPage.request.get(new URL(await fileLink.getAttribute("href"),baseUrl).toString());
+    assert(pdfResponse.ok()&&(await pdfResponse.body()).subarray(0,5).toString()==="%PDF-","Scoped PDF download failed");
+    console.log("[ok] private history library PDF access");
     await learning.getByRole("button",{name:"Mark lesson complete",exact:true}).click();
     await learning.getByRole("button",{name:"Marked complete",exact:true}).waitFor({timeout:20000});
     console.log("[ok] history lesson, timeline, completion and latest-answer topic mastery");

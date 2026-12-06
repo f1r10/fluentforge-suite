@@ -161,7 +161,7 @@ export const createSubjectStudent = createServerFn({method:"POST"}).middleware([
     const admin=await adminClient();
     const existing=await db.from("students").select("id").eq("username",data.username).maybeSingle();
     if(existing.error)throw new Error("Could not check username.");
-    if(existing.data)throw new Error("Username already exists. Ask the administrator to enroll existing students.");
+    if(existing.data)throw new Error("Username already exists. Choose another username.");
     const {data:auth,error}=await admin.auth.admin.createUser({email:"subject-student-"+randomToken(24).toLowerCase()+"@accounts.local",password:randomPassword(),email_confirm:true});
     if(error||!auth.user)throw new Error("Could not create student.");
     const key=data.username+"@"+randomToken(40);
@@ -197,4 +197,19 @@ export const endSubjectSession=createServerFn({method:"POST"}).middleware([requi
     const r=await (await subjectDb()).from("student_sessions").update({revoked_at:new Date().toISOString(),last_seen_at:new Date().toISOString()}).eq("student_id",actor.studentId).eq("auth_session_id",sessionId).is("revoked_at",null);
     if(r.error)throw new Error(r.error.message);
     return {ok:true};
+  });
+
+export const rotateSubjectStudentKey=createServerFn({method:"POST"}).middleware([requireSupabaseAuth])
+  .inputValidator(d=>workspaceInput.extend({studentId:id}).parse(d))
+  .handler(async({context,data})=>{
+    const {scopedWorkspace}=await import("./subjects.server");
+    const {db}=await scopedWorkspace(context,data.workspaceId,true);
+    const member=await db.from("subject_enrollments").select("student_id,students!inner(username,subject_only)").eq("workspace_id",data.workspaceId).eq("student_id",data.studentId).eq("active",true).eq("students.subject_only",true).maybeSingle();
+    const profile=member.data?.students as unknown as {username:string}|null;
+    if(member.error||!profile?.username)throw new Error("Student unavailable.");
+    const {randomToken,sha256}=await import("./security.server");
+    const key=profile.username+"@"+randomToken(40);
+    const result=await db.rpc("rotate_subject_student_key",{p_workspace:data.workspaceId,p_actor:context.userId,p_student:data.studentId,p_key_hash:sha256(key),p_key_hint:key.slice(-4)});
+    if(result.error)throw new Error(result.error.message);
+    return {key};
   });

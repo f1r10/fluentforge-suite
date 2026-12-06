@@ -109,6 +109,8 @@ async function verifySchemaSecurity() {
     "complete_subject_lesson",
     "subject_topic_progress",
     "create_subject_student",
+    "rotate_subject_student_key",
+    "establish_subject_session",
   ];
   const functionRows = await sql`
     select

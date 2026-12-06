@@ -8,7 +8,7 @@ import { LanguageSelect } from "@/components/app/common";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { getSubjectHome, getSubjectWorkspace, publishSubjectQuestion, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, endSubjectSession } from "@/lib/subjects.functions";
+import { getSubjectHome, getSubjectWorkspace, publishSubjectQuestion, archiveSubjectQuestion, submitSubjectAnswer, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, rotateSubjectStudentKey, endSubjectSession } from "@/lib/subjects.functions";
 import { SubjectExams } from "@/components/app/SubjectExams";
 import { HistoryAtlas } from "@/components/app/HistoryAtlas";
 import { SubjectLearning } from "@/components/app/SubjectLearning";
@@ -89,6 +89,7 @@ function QuestionForm({ workspace, run, busy, situation }: { workspace: Workspac
 function TeacherWorkspace({ workspace, questions, attempts, roster, run, busy,page }: { workspace: Workspace; questions: TeacherQuestion[]; attempts: SubjectAttempt[]; roster: SubjectEnrollment[]; run: Run; busy: boolean;page:Page }) {
   const { t } = useI18n();
   const [newKey,setNewKey]=useState("");
+  const [confirmRotate,setConfirmRotate]=useState("");
   async function addStudent(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const target=e.currentTarget; const f=new FormData(target);
     setNewKey("");
@@ -98,7 +99,7 @@ function TeacherWorkspace({ workspace, questions, attempts, roster, run, busy,pa
     {page==="students"&&<Panel title={t("subject_roster")}>
       <details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">{t("subject_student_create")}</summary><form data-testid="subject-student-create" className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={addStudent}><Field label={t("first_name")}><Input name="firstName" required maxLength={80}/></Field><Field label={t("last_name")}><Input name="lastName" required maxLength={80}/></Field><Field label={t("username")}><Input name="username" required pattern={"[a-zA-Z0-9._\\-]{3,40}"} autoComplete="off"/></Field><Button className="self-end" disabled={busy}>{t("subject_student_create")}</Button></form></details>
       {newKey && <div role="status" className="space-y-2 rounded-lg border p-3"><p className="text-sm font-medium">{t("subject_student_key_once")}</p><code className="block break-all select-all">{newKey}</code><Button size="sm" variant="outline" onClick={()=>setNewKey("")}>{t("subject_exam_close")}</Button></div>}
-      {roster.map((r) => <div key={r.student_id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{r.students?.first_name} {r.students?.last_name} @{r.students?.username} · {t(r.active ? "subject_enabled" : "subject_disabled")}</span>{<Button variant="outline" size="sm" disabled={busy} onClick={()=>void run(()=>setSubjectEnrollmentActive({data:{workspaceId:workspace.id,studentId:r.student_id,active:!r.active}}))}>{t(r.active?"subject_remove":"subject_enrollment_restore")}</Button>}</div>)}
+      {roster.map((r) => <div key={r.student_id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2 text-sm"><span>{r.students?.first_name} {r.students?.last_name} @{r.students?.username} · {t(r.active ? "subject_enabled" : "subject_disabled")}</span>{<div className="flex flex-wrap gap-2">{r.active&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>{if(confirmRotate!==r.student_id){setConfirmRotate(r.student_id);return;}setConfirmRotate("");setNewKey("");void run(async()=>{const result=await rotateSubjectStudentKey({data:{workspaceId:workspace.id,studentId:r.student_id}});setNewKey(result.key);});}}>{t(confirmRotate===r.student_id?"subject_key_confirm":"subject_key_rotate")}</Button>}<Button variant="outline" size="sm" disabled={busy} onClick={()=>void run(()=>setSubjectEnrollmentActive({data:{workspaceId:workspace.id,studentId:r.student_id,active:!r.active}}))}>{t(r.active?"subject_remove":"subject_enrollment_restore")}</Button></div>}</div>)}
     </Panel>}
     {(page==="questions"||page==="situations")&&<><Panel title={t("subject_add_question")}><QuestionForm workspace={workspace} run={run} busy={busy} situation={page==="situations"} /></Panel>
     <Panel title={t(page==="situations"?"history_situations":"subject_question_bank")}>
