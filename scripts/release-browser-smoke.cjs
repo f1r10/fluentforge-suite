@@ -422,6 +422,17 @@ async function gotoHydrated(page, path) {
     await learnerNotices.getByRole("button",{name:"Mark as read",exact:true}).click();
     await learnerNotices.getByText("Unread: 0",{exact:true}).waitFor({timeout:20000});
     console.log("[ok] private question inbox, teacher reply and learner notification acknowledgement");
+    await historyPage.getByTestId("subject-nav-monitor").click();
+    await historyPage.getByTestId("subject-monitor").waitFor({timeout:20000});
+    await historyPage.getByTestId("subject-nav-analytics").click();
+    await historyPage.getByTestId("subject-analytics").getByText("Active students",{exact:true}).waitFor({timeout:20000});
+    await historyPage.getByTestId("subject-nav-audit").click();
+    await historyPage.getByTestId("subject-audit").getByText("threads",{exact:false}).first().waitFor({timeout:20000});
+    await historyPage.getByTestId("subject-nav-exports").click();
+    const download=historyPage.waitForEvent("download");
+    await historyPage.getByTestId("subject-exports").getByRole("button",{name:"Download report",exact:true}).click();
+    assert((await download).suggestedFilename().endsWith(".csv"),"Scoped CSV download failed");
+    console.log("[ok] monitoring, analytics, audit and export navigation");
 
     await historyStudentPage.getByTestId("subject-nav-questions").click();
     await historyStudentPage.getByRole("textbox",{name:"Filter topics",exact:true}).fill("History practice fixture");

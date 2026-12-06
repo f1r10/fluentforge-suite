@@ -1304,8 +1304,34 @@ BEGIN
  IF NOT EXISTS(select 1 from public.subject_audit where workspace_id=wa and entity_type='subject_threads') THEN RAISE EXCEPTION 'Audit missing'; END IF;
 END $comm$;`);pass("Private correspondence, group notification visibility and audit triggers");}finally{await sql.unsafe("rollback");}
 }
+async function verifyScopedOperations(){
+ await sql.unsafe("begin");
+ try{await sql.unsafe(`DO $ops$
+DECLARE a uuid:=gen_random_uuid(); t uuid; w uuid; s uuid; q uuid; copy uuid; again uuid; report jsonb; blocked boolean;
+suffix text:=substring(replace(gen_random_uuid()::text,'-','') from 1 for 12);
+BEGIN
+ INSERT INTO public.subject_teachers(auth_user_id,username,display_name) VALUES(a,'ops-'||suffix,'A') RETURNING id INTO t;
+ INSERT INTO public.subject_workspaces(teacher_id,subject,title,curriculum_year) VALUES(t,'history','A',2027) RETURNING id INTO w;
+ s:=public.create_subject_student(w,a,gen_random_uuid(),'A','Student','ops-sa-'||suffix,repeat('a',64),'AAAA');
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(w,'az_history','Test','single','Test','["A","B"]','0') RETURNING id INTO q;
+ INSERT INTO public.subject_attempts(workspace_id,question_id,student_id,submitted_answer,score) VALUES(w,q,s,'0',1),(w,q,s,'1',0);
+ report:=public.subject_analytics(w,s,null,30,0,40);
+ IF report->>'responses'<>'2' OR report->>'graded_questions'<>'1' THEN RAISE EXCEPTION 'Analytics counts invalid: %',report; END IF;
+ UPDATE public.subject_questions SET active=false WHERE id=q;
+ IF public.subject_trash_page(w,'question',0,40)->>'total'<>'1' THEN RAISE EXCEPTION 'Archived question missing'; END IF;
+ copy:=public.subject_restore_content(w,a,'question',q);
+ again:=public.subject_restore_content(w,a,'question',q);
+ IF copy=q OR copy<>again OR NOT EXISTS(select 1 from public.subject_questions where id=copy and active) OR NOT EXISTS(select 1 from public.subject_questions where id=q and not active) THEN RAISE EXCEPTION 'Non-idempotent restore'; END IF;
+ IF (select count(*) from public.subject_attempts where question_id=q)<>2 THEN RAISE EXCEPTION 'Historical results changed'; END IF;
+ blocked:=false;
+ BEGIN PERFORM public.subject_restore_content(w,gen_random_uuid(),'question',q); EXCEPTION WHEN raise_exception THEN blocked:=true; END;
+ IF NOT blocked THEN RAISE EXCEPTION 'Unauthorized restore';END IF;
+ IF public.subject_monitor_page(w,'all',0,40)->>'total'<>'0' THEN RAISE EXCEPTION 'Unexpected monitor entries'; END IF;
+END $ops$;`);pass("Full scoped analytics, immutable archive restore and monitor queries");}finally{await sql.unsafe("rollback");}
+}
 try {
   await verifySchemaSecurity();
+  await verifyScopedOperations();
   await verifyScopedCommunication();
   await verifyScopedOrganization();
   await verifyScopedImportsAndMedia();

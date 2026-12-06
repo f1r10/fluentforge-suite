@@ -1,7 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useState, useDeferredValue, type FormEvent, type ReactNode } from "react";
-import { BookOpen, GraduationCap, History, LogOut, Users, LayoutDashboard, FileQuestion, LibraryBig, ClipboardList, Map, Inbox, Headphones, BookType, ScrollText, FileUp, Search, Images, FolderTree, UsersRound, FolderOpen, Bell, MessageSquare } from "lucide-react";
+import { BookOpen, GraduationCap, History, LogOut, Users, LayoutDashboard, FileQuestion, LibraryBig, ClipboardList, Map, Inbox, Headphones, BookType, ScrollText, FileUp, Search, Images, FolderTree, UsersRound, FolderOpen, Bell, MessageSquare, ChartColumn, Radio, Trash2, Download, Settings, Scroll } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useI18n } from "@/lib/i18n";
 import { LanguageSelect } from "@/components/app/common";
@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { getSubjectHome, getSubjectWorkspace, listSubjectQuestions, archiveSubjectQuestion, reviewSubjectAnswer, createSubjectStudent, setSubjectEnrollmentActive, rotateSubjectStudentKey, endSubjectSession } from "@/lib/subjects.functions";
 import { SubjectQuestionEditor } from "@/components/app/SubjectQuestionEditor";
 import {SubjectPracticeQuestion} from "@/components/app/SubjectPracticeQuestion";
+import {SubjectAnalytics,SubjectMonitor,SubjectTrash,SubjectAudit,SubjectExports,SubjectSettings} from "@/components/app/SubjectOperations";
 import {SubjectInbox,SubjectNotifications} from "@/components/app/SubjectCommunications";
 import {SubjectCatalogs} from "@/components/app/SubjectCatalogs";
 import {SubjectTopics,SubjectGroups} from "@/components/app/SubjectOrganization";
@@ -35,7 +36,7 @@ function displayAnswer(answer: Answer) {
   return typeof answer === "number" ? String(answer + 1) : Array.isArray(answer) ? answer.map((n) => n + 1).join(" → ") : answer;
 }
 
-type Page="inbox"|"notifications"|"catalogs"|"topics"|"groups"|"media"|"sources"|"overview"|"students"|"questions"|"situations"|"library"|"exams"|"review"|"atlas"|"reading"|"listening"|"vocabulary";
+type Page="analytics"|"monitor"|"trash"|"audit"|"exports"|"settings"|"inbox"|"notifications"|"catalogs"|"topics"|"groups"|"media"|"sources"|"overview"|"students"|"questions"|"situations"|"library"|"exams"|"review"|"atlas"|"reading"|"listening"|"vocabulary";
 export function SubjectDashboard({userId,subject}:{userId:string;subject:SubjectType}){
   const {t}=useI18n();const qc=useQueryClient();const navigate=useNavigate();const [selected,setSelected]=useState("");const [page,setPage]=useState<Page>("overview");
   const home=useQuery({queryKey:["subjects",userId,"home"],queryFn:()=>getSubjectHome(),retry:false});
@@ -46,7 +47,7 @@ export function SubjectDashboard({userId,subject}:{userId:string;subject:Subject
   const run:Run=async fn=>{try{await mutation.mutateAsync(fn);return true;}catch{return false;}};
   async function signOut(){if(home.data?.role==="student"||home.data?.role==="teacher")await endSubjectSession().catch(()=>{});await qc.cancelQueries();qc.clear();await supabase.auth.signOut();navigate({to:"/",replace:true});}
   const teacher=home.data?.role==="teacher";
-  const nav:{id:Page;label:string;icon:typeof BookOpen}[]=[{id:"overview",label:"dashboard",icon:LayoutDashboard},...(teacher?[{id:"students" as const,label:"students",icon:Users},{id:"groups" as const,label:"subject_groups_title",icon:UsersRound}]:[]),{id:"questions",label:"subject_question_bank",icon:FileQuestion},...(subject==="history"?[{id:"situations" as const,label:"history_situations",icon:ScrollText}]:[]),...(teacher?[{id:"media" as const,label:"subject_media_library",icon:Images}]:[]),{id:"library",label:"library",icon:LibraryBig},...(teacher?[{id:"sources" as const,label:"subject_import_title",icon:FileUp},{id:"topics" as const,label:"subject_topics_title",icon:FolderTree}]:[]),...(subject==="history"?[{id:"atlas" as const,label:"history_atlas",icon:Map}]:[{id:"vocabulary" as const,label:"vocabulary",icon:BookType},{id:"reading" as const,label:"readings",icon:BookOpen},{id:"listening" as const,label:"listenings",icon:Headphones}]),{id:"catalogs",label:"subject_catalogs_title",icon:FolderOpen},{id:"exams",label:"exams",icon:ClipboardList},{id:"review",label:"subject_recent",icon:Inbox},{id:"inbox",label:"subject_inbox_title",icon:MessageSquare},{id:"notifications",label:"subject_notifications_title",icon:Bell}];
+  const nav:{id:Page;label:string;icon:typeof BookOpen}[]=[{id:"overview",label:"dashboard",icon:LayoutDashboard},...(teacher?[{id:"students" as const,label:"students",icon:Users},{id:"groups" as const,label:"subject_groups_title",icon:UsersRound}]:[]),{id:"questions",label:"subject_question_bank",icon:FileQuestion},...(subject==="history"?[{id:"situations" as const,label:"history_situations",icon:ScrollText}]:[]),...(teacher?[{id:"media" as const,label:"subject_media_library",icon:Images}]:[]),{id:"library",label:"library",icon:LibraryBig},...(teacher?[{id:"sources" as const,label:"subject_import_title",icon:FileUp},{id:"topics" as const,label:"subject_topics_title",icon:FolderTree}]:[]),...(subject==="history"?[{id:"atlas" as const,label:"history_atlas",icon:Map}]:[{id:"vocabulary" as const,label:"vocabulary",icon:BookType},{id:"reading" as const,label:"readings",icon:BookOpen},{id:"listening" as const,label:"listenings",icon:Headphones}]),{id:"catalogs",label:"subject_catalogs_title",icon:FolderOpen},{id:"exams",label:"exams",icon:ClipboardList},{id:"review",label:"subject_recent",icon:Inbox},{id:"inbox",label:"subject_inbox_title",icon:MessageSquare},{id:"notifications",label:"subject_notifications_title",icon:Bell},...(teacher?[{id:"monitor" as const,label:"subject_monitor_title",icon:Radio}]:[]),{id:"analytics",label:"subject_analytics_title",icon:ChartColumn},...(teacher?[{id:"audit" as const,label:"subject_audit_title",icon:Scroll},{id:"trash" as const,label:"subject_trash_title",icon:Trash2},{id:"exports" as const,label:"subject_export_title",icon:Download},{id:"settings" as const,label:"subject_settings_title",icon:Settings}]:[])];
   const data=detail.data;
   return <div className="flex min-h-screen flex-col bg-background md:flex-row">
   <aside className="border-b bg-sidebar md:sticky md:top-0 md:flex md:h-screen md:w-64 md:shrink-0 md:flex-col md:border-b-0 md:border-r"><div className="p-4"><h1 className="flex items-center gap-2 text-lg font-bold">{subject==="history"?<History className="h-6 w-6 text-primary"/>:<GraduationCap className="h-6 w-6 text-primary"/>}{t("subject_"+subject)}</h1><p className="mt-1 text-xs text-muted-foreground">{teacher?t("subject_teacher_login"):t("student_sign_in")}</p></div><nav className="flex gap-1 overflow-x-auto p-2 md:flex-1 md:flex-col md:overflow-y-auto">{nav.map(n=><button type="button" key={n.id} data-testid={"subject-nav-"+n.id} onClick={()=>setPage(n.id)} aria-current={page===n.id?"page":undefined} className={"flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-left text-sm "+(page===n.id?"bg-sidebar-accent font-semibold text-primary":"hover:bg-sidebar-accent")}><n.icon className="h-4 w-4"/>{t(n.label)}</button>)}</nav><div className="flex flex-wrap gap-2 border-t p-3 md:block md:space-y-2"><LanguageSelect/><Button variant="outline" size="sm" onClick={signOut}><LogOut className="mr-1 h-4 w-4"/>{t("sign_out")}</Button></div></aside>
@@ -59,6 +60,12 @@ export function SubjectDashboard({userId,subject}:{userId:string;subject:Subject
     {["students","questions","situations","review"].includes(page)&&(teacher?<TeacherWorkspace key={"teacher-"+workspace.id+"-"+page} workspace={workspace} questions={data.questions as TeacherQuestion[]} attempts={data.attempts} roster={data.roster} run={run} busy={mutation.isPending} page={page}/>:<StudentWorkspace key={"student-"+workspace.id+"-"+page} workspace={workspace} questions={data.questions} attempts={data.attempts} run={run} busy={mutation.isPending} page={page}/>)}
     {(["library","reading","listening","vocabulary"].includes(page))&&<SubjectLearning key={workspace.id+"-"+page} workspaceId={workspace.id} userId={userId} teacher={teacher} subject={subject} materialKind={page==="reading"||page==="listening"||page==="vocabulary"?page:"library"}/>}
     {page==="exams"&&<SubjectExams key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={teacher} subject={subject} questions={data.questions} roster={data.roster}/>}
+    {page==="analytics"&&<SubjectAnalytics key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={teacher}/>}
+    {page==="monitor"&&teacher&&<SubjectMonitor key={workspace.id} workspaceId={workspace.id}/>}
+    {page==="audit"&&teacher&&<SubjectAudit key={workspace.id} workspaceId={workspace.id}/>}
+    {page==="trash"&&teacher&&<SubjectTrash key={workspace.id} workspaceId={workspace.id}/>}
+    {page==="exports"&&teacher&&<SubjectExports key={workspace.id} workspaceId={workspace.id}/>}
+    {page==="settings"&&teacher&&<SubjectSettings key={workspace.id} workspace={workspace}/>}
     {page==="inbox"&&<SubjectInbox key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={teacher}/>}
     {page==="notifications"&&<SubjectNotifications key={workspace.id} workspaceId={workspace.id} userId={userId} teacher={teacher}/>}
     {page==="catalogs"&&<SubjectCatalogs key={workspace.id} workspace={workspace} userId={userId} teacher={teacher}/>}

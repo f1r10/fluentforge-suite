@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/lib/i18n";
 import type { Answer, SubjectQuestion, TeacherQuestion, SubjectEnrollment } from "@/lib/subjects";
+import {archiveSubjectExam} from "@/lib/subject-operations.functions";
 import {listSubjectQuestions} from "@/lib/subjects.functions";
 import { examSummary,questionDistribution,type SubjectExamAttempt,type ExamSession } from "@/lib/subject-exams";
 import { listSubjectExams,publishSubjectExam,startSubjectExam,getSubjectExamSession,saveSubjectExamAnswer,finishSubjectExam,reviewSubjectExamAnswer } from "@/lib/subject-exams.functions";
@@ -71,6 +72,8 @@ export function SubjectExams({ workspaceId,userId,teacher,questions,roster,subje
       return <article key={exam.id} className="space-y-2 rounded-lg border p-4">
         <h3 className="font-semibold">{exam.title}</h3><p className="text-sm text-muted-foreground">{exam.mode==="dim_2027"?"DİM 2027":t("subject_exam_custom")} · {exam.question_ids.length} · {exam.duration_minutes} {t("subject_exam_minutes")}</p>
         {!teacher&&<Button disabled={mutation.isPending} onClick={()=>mine?setAttemptId(mine.id):void start(exam.id)}>{t(mine?mine.submitted_at?"subject_exam_result":"subject_exam_resume":"subject_exam_start")}</Button>}
+        {teacher&&exam.active&&<Button variant="outline" size="sm" disabled={mutation.isPending} onClick={()=>{if(window.confirm(t("subject_exam_archive_confirm")))void run(()=>archiveSubjectExam({data:{workspaceId,examId:exam.id}}));}}>{t("subject_archive")}</Button>}
+        {teacher&&!exam.active&&<p className="text-xs text-muted-foreground">{t("subject_archived")}</p>}
         {teacher&&attempts.map(a=><ExamReview key={a.id} attempt={a} count={exam.question_ids.length} questions={(list.data?.reviewQuestions??questions) as TeacherQuestion[]} name={roster.find(r=>r.student_id===a.student_id)?.students?.username} busy={mutation.isPending} review={(questionId,score,feedback)=>run(()=>reviewSubjectExamAnswer({data:{workspaceId,attemptId:a.id,questionId,score,feedback}}))}/>)}
       </article>;
     })}
