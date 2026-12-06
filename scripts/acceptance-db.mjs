@@ -1384,6 +1384,7 @@ BEGIN
  sa:=public.create_subject_student(w,a,auth_a,'A','Student','self-a-'||suffix,repeat('a',64),'AAAA');
  sb:=public.create_subject_student(w,a,auth_b,'B','Student','self-b-'||suffix,repeat('b',64),'BBBB');
  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(w,'az_history','Test','single','Practice','["A","B"]','0') RETURNING id INTO q;
+ INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key) VALUES(w,'az_history','Imported Test','single','Other topic','["A","B"]','0');
  INSERT INTO public.subject_questions(workspace_id,strand,topic,kind,prompt,options,answer_key,exam_only) VALUES(w,'az_history','Test','single','Protected','["A","B"]','0',true) RETURNING id INTO protected;
  attempt:=public.generate_subject_self_exam(w,sa,auth_a,ex,1,30,'az_history','Test',array['single'],'all');
  again:=public.generate_subject_self_exam(w,sa,auth_a,ex,1,30,'az_history','Test',array['single'],'all');
@@ -1398,7 +1399,7 @@ BEGIN
  result:=public.subject_exam_finish(w,attempt,sa,false);
  IF result.grades->>q::text<>'1' THEN RAISE EXCEPTION 'Incorrect personal grading';END IF;
  blocked:=false;
- BEGIN PERFORM public.generate_subject_self_exam(w,sa,auth_a,gen_random_uuid(),1,30,'','',array['single'],'unanswered'); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
+ BEGIN PERFORM public.generate_subject_self_exam(w,sa,auth_a,gen_random_uuid(),1,30,'','Test',array['single'],'unanswered'); EXCEPTION WHEN raise_exception THEN blocked:=true;END;
  IF NOT blocked THEN RAISE EXCEPTION 'Already answered question included';END IF;
  snap:=public.subject_backup_snapshot(w,a);
  IF jsonb_array_length(snap->'tables'->'subject_exams')<>0 THEN RAISE EXCEPTION 'Private learner exam in content backup';END IF;
