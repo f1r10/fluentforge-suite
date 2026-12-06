@@ -6,7 +6,7 @@ export const Route=createFileRoute("/subjects")({
   beforeLoad:async()=>{
     const {data}=await supabase.auth.getUser();if(!data.user)throw redirect({to:"/"});
     const h=await getSubjectHome();
-    throw redirect({to:h.role==="owner"?"/admin":h.legacyAccess?"/student":h.workspaces[0]?.subject==="english"?"/english":"/history"});
+    throw redirect({to:h.role==="owner"?"/admin":h.legacyAccess?"/student":h.subject==="english"?"/english":"/history"});
   },
   component:()=>null,
 });

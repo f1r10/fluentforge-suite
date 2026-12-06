@@ -15,7 +15,7 @@ export const Route=createFileRoute("/admin")({
     const {data}=await supabase.auth.getUser();
     if(!data.user)throw redirect({to:"/teacher-login"});
     const h=await getSubjectHome();
-    if(h.role!=="owner")throw redirect({to:h.workspaces[0]?.subject==="english"?"/english":"/history"});
+    if(h.role!=="owner")throw redirect({to:h.legacyAccess?"/student":h.subject==="english"?"/english":"/history"});
     return {userId:data.user.id};
   },
   head:()=>({meta:[{title:"Platform administration"},{name:"robots",content:"noindex"}]}),

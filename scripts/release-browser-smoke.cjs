@@ -263,9 +263,12 @@ async function gotoHydrated(page, path) {
     await subjectOnlyPage.getByRole("heading",{name:"History Release Workspace",exact:true}).waitFor({timeout:20000});
     await gotoHydrated(subjectOnlyPage,"/english");
     await expectPath(subjectOnlyPage,"**/history","History student cannot open English");
+    await subjectOnlyPage.route("https://services2.arcgis.com/**",route=>route.fulfill({status:200,contentType:"application/geo+json",headers:{"access-control-allow-origin":"*"},body:JSON.stringify({type:"FeatureCollection",features:[{type:"Feature",properties:{OBJECTID:1,Year:1918,Name:"Atlas acceptance polity",AreaSqKM:100,Color:"0x112233",Type:"POLITY",Wikipedia:null,Wikidata:null,SeshatID:null},geometry:{type:"Polygon",coordinates:[[[44,39],[50,39],[50,42],[44,42],[44,39]]]}}]})}));
     await subjectOnlyPage.getByTestId("subject-nav-atlas").click();
     await subjectOnlyPage.getByTestId("history-atlas").waitFor({timeout:20000});
     await subjectOnlyPage.getByText("Azərbaycan Xalq Cümhuriyyətinin elan edilməsi",{exact:true}).waitFor({timeout:20000});
+    await subjectOnlyPage.getByRole("button",{name:"Atlas acceptance polity",exact:true}).click();
+    await subjectOnlyPage.getByRole("heading",{name:"Atlas acceptance polity",exact:true}).waitFor({timeout:20000});
     assert(await subjectOnlyPage.getByRole("link",{name:"Back to existing dashboard",exact:true}).count()===0,"Subject-only student was offered legacy dashboard");
     await gotoHydrated(subjectOnlyPage,"/student");
     await subjectOnlyPage.waitForURL(baseUrl+"/",{timeout:20000});
@@ -1330,10 +1333,11 @@ async function gotoHydrated(page, path) {
     activePage = reloginPage;
     await useEnglish(reloginPage);
     await gotoHydrated(reloginPage, "/teacher-login");
+    await reloginPage.getByRole("button",{name:"Administrator sign-in",exact:true}).click();
     await reloginPage.locator("#u").fill(teacherUsername);
     await reloginPage.locator("#p").fill(teacherPassword);
     await reloginPage.locator('form button[type="submit"]').click();
-    await expectPath(reloginPage, "**/teacher", "teacher credential login");
+    await expectPath(reloginPage, "**/admin", "teacher credential login");
     await reloginContext.close();
     console.log("[ok] teacher can sign in again with credentials");
 
@@ -1659,10 +1663,11 @@ async function gotoHydrated(page, path) {
     activePage = activityPage;
     await useEnglish(activityPage);
     await gotoHydrated(activityPage, "/teacher-login");
+    await activityPage.getByRole("button",{name:"Administrator sign-in",exact:true}).click();
     await activityPage.locator("#u").fill(teacherUsername);
     await activityPage.locator("#p").fill(teacherPassword);
     await activityPage.locator('form button[type="submit"]').click();
-    await expectPath(activityPage, "**/teacher", "teacher activity relogin");
+    await expectPath(activityPage, "**/admin", "teacher activity relogin");
     await gotoHydrated(activityPage, "/teacher/students");
     await activityPage
       .getByRole("link", {

@@ -41,3 +41,15 @@ export function polygonPath(feature:AtlasFeature){
   return polygons.flatMap(p=>p.map(ring=>ring.filter(([x,y])=>Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x)<=180&&Math.abs(y)<=90).map(([x,y],i)=>(i?"L":"M")+((x+180)*2).toFixed(2)+" "+((90-y)*2).toFixed(2)).join(" ")+" Z")).join(" ");
 }
 export function polityColor(color:string|null){return typeof color==="string"&&/^(#|0x)[0-9a-f]{6}$/i.test(color)?"#"+color.replace(/^(#|0x)/i,""):"#82939a";}
+
+export type YearReference={title:string;url:string;language:"az"|"en"};
+export async function fetchYearReferences(year:number,language:"az"|"en",signal?:AbortSignal):Promise<YearReference[]>{
+  if(!validAtlasYear(year))throw new Error("Invalid year");
+  const title=year<0?(language==="az"?"E.ə. "+Math.abs(year):Math.abs(year)+" BC"):String(year);
+  const params=new URLSearchParams({action:"query",format:"json",origin:"*",list:"search",srsearch:language==="az"?title+" Azərbaycan tarix":title+" world history",srlimit:"12",srprop:"",utf8:"1"});
+  const result=await fetch("https://"+language+".wikipedia.org/w/api.php?"+params.toString(),{credentials:"omit",referrerPolicy:"no-referrer",signal});
+  if(!result.ok)throw new Error("Reference search unavailable");
+  const json=await result.json();
+  if(json.error||!Array.isArray(json.query?.search))throw new Error("Reference search unavailable");
+  return json.query.search.filter((r:unknown):r is {pageid:number;title:string}=>!!r&&typeof r==="object"&&"pageid" in r&&Number.isInteger(r.pageid)&&"title" in r&&typeof r.title==="string").map((r:{pageid:number;title:string})=>({title:r.title,url:"https://"+language+".wikipedia.org/?curid="+r.pageid,language}));
+}

@@ -3,10 +3,12 @@ import {useQuery} from "@tanstack/react-query";
 import {useI18n} from "@/lib/i18n";
 import {Input} from "@/components/ui/input";
 import {Button} from "@/components/ui/button";
-import {ATLAS_SOURCE,validAtlasYear,fetchAtlasYear,eventsForYear,polygonPath,polityColor,type AtlasFeature} from "@/lib/history-atlas";
+import {ATLAS_SOURCE,validAtlasYear,fetchAtlasYear,fetchYearReferences,eventsForYear,polygonPath,polityColor,type AtlasFeature} from "@/lib/history-atlas";
 export function HistoryAtlas(){
-  const {t}=useI18n();const [input,setInput]=useState("1918");const [year,setYear]=useState(1918);const [filter,setFilter]=useState("");const [strand,setStrand]=useState<""|"az_history"|"world_history">("");const [selected,setSelected]=useState("");const [zoom,setZoom]=useState(1);
+  const {t}=useI18n();const [input,setInput]=useState("1918");const [year,setYear]=useState(1918);const [filter,setFilter]=useState("");const [strand,setStrand]=useState<""|"az_history"|"world_history">("");const [selected,setSelected]=useState("");const [zoom,setZoom]=useState(1);const [research,setResearch]=useState(false);
   const map=useQuery({queryKey:["history-atlas-public",year],queryFn:({signal})=>fetchAtlasYear(year,signal),staleTime:60*60*1000,retry:false});
+  const azResearch=useQuery({queryKey:["history-year-references","az",year],queryFn:({signal})=>fetchYearReferences(year,"az",signal),enabled:research,staleTime:3600000,retry:false});
+  const enResearch=useQuery({queryKey:["history-year-references","en",year],queryFn:({signal})=>fetchYearReferences(year,"en",signal),enabled:research,staleTime:3600000,retry:false});
   const events=eventsForYear(year,strand||undefined);
   const shapes=useMemo(()=>(map.data??[]).map(f=>({f,path:polygonPath(f)})),[map.data]);
   const countries=useMemo(()=>{const names=new Map<string,AtlasFeature[]>();for(const f of map.data??[]){const name=f.properties.Name;if(!name)continue;const list=names.get(name)??[];list.push(f);names.set(name,list);}return [...names].sort((a,b)=>a[0].localeCompare(b[0]));},[map.data]);
@@ -14,7 +16,7 @@ export function HistoryAtlas(){
   const active=countries.find(([name])=>name===selected);
   const area=active?.[1].reduce((sum,f)=>sum+(Number(f.properties.AreaSqKM)||0),0);
   const first=active?.[1][0]?.properties;
-  function selectYear(){if(validAtlasYear(Number(input))){setYear(Number(input));setSelected("");setFilter("");setZoom(1);}}
+  function selectYear(){if(validAtlasYear(Number(input))){setYear(Number(input));setSelected("");setFilter("");setZoom(1);setResearch(false);}}
   const wikipedia=first?.Wikipedia;
   return <section data-testid="history-atlas" className="space-y-5">
   <div className="space-y-3 rounded-xl border bg-card p-5"><h2 className="text-xl font-semibold">{t("history_atlas")}</h2><form className="flex flex-wrap items-end gap-2" onSubmit={e=>{e.preventDefault();selectYear();}}><label className="grid gap-1 text-sm">{t("subject_year")}<Input type="number" min={-3400} max={2024} value={input} onChange={e=>setInput(e.target.value)}/></label><Button disabled={!validAtlasYear(Number(input))}>{t("history_atlas_search")}</Button></form><p className="text-sm text-muted-foreground">{t("history_atlas_hint")}</p></div>
@@ -28,5 +30,5 @@ export function HistoryAtlas(){
   <div className="space-y-3 rounded-xl border bg-card p-5"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">{t("history_atlas_events")} · {year}</h3><select className="rounded border bg-background p-2 text-sm" value={strand} onChange={e=>setStrand(e.target.value as typeof strand)}><option value="">{t("subject_all")}</option><option value="az_history">{t("subject_az_history")}</option><option value="world_history">{t("subject_world_history")}</option></select></div>
   {events.length===0&&<p className="text-sm text-muted-foreground">{t("history_atlas_no_events")}</p>}
   {events.map(e=><article key={e.date+e.title} className="space-y-1 rounded-lg border p-4"><p className="text-xs font-medium text-primary">{e.date} · {t("subject_"+e.strand)}</p><h4 className="font-semibold">{e.title}</h4><p className="text-sm">{e.description}</p><p className="text-sm text-muted-foreground">{e.significance}</p><a href={e.source} target="_blank" rel="noreferrer" className="text-xs text-primary underline">{t("subject_reference")}</a></article>)}
-  <p className="text-xs text-muted-foreground">{t("history_atlas_events_note")}</p></div></section>;
+  <p className="text-xs text-muted-foreground">{t("history_atlas_events_note")}</p><Button variant="outline" onClick={()=>setResearch(true)} disabled={research}>{t("history_research_year")}</Button>{research&&<div className="grid gap-3 md:grid-cols-2">{([["az",azResearch],["en",enResearch]] as const).map(([lang,q])=><section key={lang} className="space-y-2 rounded border p-3"><h4 className="font-semibold">{t(lang==="az"?"subject_az_history":"subject_world_history")} · Wikipedia</h4>{q.isFetching&&<p className="text-sm">{t("loading")}</p>}{q.error&&<p className="text-sm text-muted-foreground">{t("history_research_failed")}</p>}{q.data?.map(r=><a key={r.url} href={r.url} target="_blank" rel="noreferrer" className="block text-sm text-primary underline">{r.title}</a>)}</section>)}</div>}<p className="text-xs text-muted-foreground">{t("history_research_note")}</p></div></section>;
 }

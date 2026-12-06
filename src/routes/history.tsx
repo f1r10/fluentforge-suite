@@ -9,9 +9,10 @@ export const Route=createFileRoute("/history")({
     const h=await getSubjectHome();
     if(h.role==="owner")throw redirect({to:"/admin"});
     if(h.legacyAccess)throw redirect({to:"/student"});
-    if(h.workspaces.length&&!h.workspaces.some(w=>w.subject==="history"))throw redirect({to:"/english"});
+    if(h.subject&&h.subject!=="history")throw redirect({to:"/english"});
     return {userId:data.user.id};
   },
   head:()=>({meta:[{title:"History workspace"},{name:"robots",content:"noindex"}]}),
-  component:()=>{const {userId}=Route.useRouteContext();return <SubjectDashboard userId={userId} subject="history"/>;},
+  component:SubjectPage,
 });
+function SubjectPage(){const {userId}=Route.useRouteContext();return <SubjectDashboard userId={userId} subject="history"/>;}

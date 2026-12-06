@@ -100,7 +100,7 @@ export const getSubjectWorkspace = createServerFn({ method: "GET" }).middleware(
     }
     const [questions, attempts] = await Promise.all([questionsQuery, attemptsQuery]);
     if (questions.error || attempts.error) throw new Error("Could not load workspace.");
-    const roster = actor.role === "student" ? null : await db.from("subject_enrollments").select("student_id,active,students(username,first_name,last_name)").eq("workspace_id", data.workspaceId).limit(200);
+    const roster = actor.role === "student" ? null : await db.from("subject_enrollments").select("student_id,active,students!inner(username,first_name,last_name,subject_only)").eq("workspace_id", data.workspaceId).eq("students.subject_only",true).limit(200);
     if (roster?.error) throw new Error(roster.error.message);
     return { role: actor.role, questions: (questions.data ?? []) as unknown as (SubjectQuestion | TeacherQuestion)[], attempts: (attempts.data ?? []) as SubjectAttempt[], roster: (roster?.data ?? []) as unknown as SubjectEnrollment[] };
   });
