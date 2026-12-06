@@ -62,11 +62,11 @@ export function SubjectImports({workspace,userId,forceOcrDefault=false,situation
 function Review({workspace,job,initial,candidates,refresh}:{workspace:Workspace;job:ImportJob;initial:ImportDraft[];candidates:ImportCandidate[];refresh:()=>Promise<void>}){
  const {t}=useI18n();const qc=useQueryClient();const [drafts,setDrafts]=useState(initial);const [page,setPage]=useState(0);const [pageSize,setPageSize]=useState(initial.length>8?100:8);const [compact,setCompact]=useState(initial.length>8);const [expanded,setExpanded]=useState<number[]>([]);const [fromNumber,setFromNumber]=useState("");const [toNumber,setToNumber]=useState("");const [bulkKey,setBulkKey]=useState("");const [bulkMessage,setBulkMessage]=useState("");const [bulkConfirmed,setBulkConfirmed]=useState(false);const [filter,setFilter]=useState("");const [unreviewed,setUnreviewed]=useState(false);
  const [preview,setPreview]=useState<{index:number;base64:string}|null>(null);const [previewError,setPreviewError]=useState("");
- const [confirm,setConfirm]=useState(false);const [cropBusy,setCropBusy]=useState(false);
+ const [confirm,setConfirm]=useState(false);const [cropBusy,setCropBusy]=useState(false);const [cropProgress,setCropProgress]=useState("");
  const input={workspaceId:workspace.id,jobId:job.id,revision:job.revision,drafts};
  const save=useMutation({mutationFn:()=>saveSubjectImportReview({data:input}),onSuccess:refresh});
  const publish=useMutation({mutationFn:()=>commitSubjectImport({data:input}),onSuccess:refresh});
- const busy=save.isPending||publish.isPending;
+ const busy=save.isPending||publish.isPending||cropBusy;
  const filtered=drafts.filter(d=>{
    const n=candidates.find(c=>c.draft.index===d.index)?.sourceNumber;
    return (!unreviewed||!d.checked)&&(!filter||d.prompt.toLocaleLowerCase().includes(filter.toLocaleLowerCase()))&&(!fromNumber||(n!=null&&n>=Number(fromNumber)))&&(!toNumber||(n!=null&&n<=Number(toNumber)));
@@ -77,6 +77,25 @@ function Review({workspace,job,initial,candidates,refresh}:{workspace:Workspace;
  const ready=(d:ImportDraft)=>{try{draftToQuestion(d,workspace);return d.checked&&(!candidates.find(c=>c.draft.index===d.index)?.visualRequired||!!d.mediaId);}catch{return false;}};
  const bulkEligible=(d:ImportDraft)=>{const c=candidates.find(c=>c.draft.index===d.index);if(!c||c.visualRequired||d.kind!=="single"||c.warnings.some(w=>!w.startsWith("No unambiguous extracted answer.")))return false;try{draftToQuestion(d,workspace);return true;}catch{return false;}};
  const eligible=filtered.filter(bulkEligible);
+ const missingVisual=filtered.filter(d=>!d.mediaId&&candidates.some(c=>c.draft.index===d.index&&c.visualRequired&&c.page&&c.crop));
+ async function attachVisuals(rows:ImportDraft[]){
+   setCropBusy(true);setPreviewError("");setConfirm(false);setBulkConfirmed(false);
+   const failures:number[]=[];
+   let done=0;
+   try{
+     for(const d of rows){
+       setCropProgress(done+"/"+rows.length);
+       try{
+         const r=await saveSubjectImportCropMedia({data:{workspaceId:workspace.id,jobId:job.id,index:d.index}});
+         setDrafts(old=>old.map(row=>row.index===d.index?{...row,mediaId:r.mediaId,checked:false,selected:false}:row));
+         done++;
+       }catch{failures.push(candidates.find(c=>c.draft.index===d.index)?.sourceNumber??d.index+1);}
+     }
+     setCropProgress(t("subject_import_visual_attached")+": "+done+"/"+rows.length);
+     if(failures.length)setPreviewError(t("subject_import_visual_failed")+": "+failures.join(", "));
+     await qc.invalidateQueries({queryKey:["subject-media",workspace.id]});
+   }finally{setCropBusy(false);}
+ }
  function applyKeys(){setConfirm(false);setBulkConfirmed(false);try{const r=applyNumberedImportKeys(drafts,candidates,bulkKey);setDrafts(r.drafts);setBulkMessage(t("subject_import_key_applied")+": "+r.applied+(r.unmatched.length?" · "+t("subject_import_key_unmatched")+": "+r.unmatched.join(", "):""));}catch(e){setBulkMessage(e instanceof Error?e.message:String(e));}}
  function approveFiltered(){if(!bulkConfirmed)return;const ids=new Set(eligible.map(d=>d.index));setConfirm(false);setBulkConfirmed(false);setDrafts(rows=>rows.map(d=>ids.has(d.index)?{...d,checked:true,selected:true}:d));}
  return <div className="space-y-4 border-t pt-4">
@@ -85,6 +104,11 @@ function Review({workspace,job,initial,candidates,refresh}:{workspace:Workspace;
    <label className="grid gap-1 text-sm font-medium">{t("subject_import_bulk_key")}<textarea className={field} rows={2} value={bulkKey} onChange={e=>setBulkKey(e.target.value)} placeholder="1A 2B 3C 4D 5E"/></label>
    <p className="text-xs text-muted-foreground">{t("subject_import_bulk_key_hint")}</p>
    <Button type="button" size="sm" variant="outline" disabled={busy||!bulkKey.trim()} onClick={applyKeys}>{t("subject_import_apply_key")}</Button>
+   {missingVisual.length>0&&<div className="space-y-1">
+    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={()=>void attachVisuals(missingVisual.slice(0,20))}>{t("subject_import_attach_visuals")} ({Math.min(missingVisual.length,20)})</Button>
+    <p className="text-xs text-muted-foreground">{t("subject_import_attach_visuals_hint")}</p>
+   </div>}
+   {cropProgress&&<p role="status" className="text-sm">{cropProgress}</p>}
    {bulkMessage&&<p role="status" className="text-sm">{bulkMessage}</p>}
    <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={bulkConfirmed} onChange={e=>setBulkConfirmed(e.target.checked)}/>{t("subject_import_bulk_confirm")}</label>
    <Button type="button" size="sm" variant="outline" disabled={busy||!bulkConfirmed||!eligible.length} onClick={approveFiltered}>{t("subject_import_bulk_approve")} ({eligible.length})</Button>
@@ -102,7 +126,7 @@ function Review({workspace,job,initial,candidates,refresh}:{workspace:Workspace;
    <div className="flex flex-wrap justify-between items-center gap-2"><strong>#{c?.sourceNumber??d.index+1} {c?.page?"· p. "+c.page:c?.sheet?"· "+c.sheet:""} {c?.confidence!=null?"· "+Math.round(c.confidence*100)+"%":""}</strong><label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={d.selected} onChange={e=>update({...d,selected:e.target.checked})}/>{t("subject_import_include")}</label></div>
    {c?.warnings.map((w,i)=><p key={i} className="rounded bg-muted p-2 text-xs">{w}</p>)}
    {c?.page&&job.original_filename.toLowerCase().endsWith(".pdf")&&<Button type="button" variant="outline" size="sm" onClick={()=>{setPreviewError("");setPreview(null);void previewSubjectImportCrop({data:{workspaceId:workspace.id,jobId:job.id,index:d.index}}).then(r=>setPreview({index:d.index,base64:r.base64})).catch(e=>setPreviewError(e instanceof Error?e.message:String(e)));}}>{t("subject_import_preview")}</Button>}
-   {preview?.index===d.index&&<div className="space-y-2"><img alt="Original document crop" className="max-w-full rounded border" src={"data:image/png;base64,"+preview.base64}/><p className="text-xs text-muted-foreground">{t("subject_import_crop_warning")}</p><Button type="button" variant="outline" size="sm" disabled={cropBusy} onClick={()=>{setCropBusy(true);setPreviewError("");void saveSubjectImportCropMedia({data:{workspaceId:workspace.id,jobId:job.id,index:d.index}}).then(async r=>{update({...d,mediaId:r.mediaId,checked:false});await qc.invalidateQueries({queryKey:["subject-media",workspace.id]});}).catch(e=>setPreviewError(e instanceof Error?e.message:String(e))).finally(()=>setCropBusy(false));}}>{t("subject_import_crop_attach")}</Button></div>}
+   {preview?.index===d.index&&<div className="space-y-2"><img alt="Original document crop" className="max-w-full rounded border" src={"data:image/png;base64,"+preview.base64}/><p className="text-xs text-muted-foreground">{t("subject_import_crop_warning")}</p><Button type="button" variant="outline" size="sm" disabled={busy||!!d.mediaId} onClick={()=>void attachVisuals([d])}>{t("subject_import_crop_attach")}</Button></div>}
    {(!compact||expanded.includes(d.index))?<SubjectQuestionFields workspace={workspace} draft={d} onChange={update} importMode/>:<div className="space-y-2">
     <p className="whitespace-pre-wrap text-sm font-medium break-words">{d.prompt}</p>
     {d.options.length>0&&<div className="grid gap-1 sm:grid-cols-2">{d.options.map((option,i)=><p className="text-sm break-words" key={i}><strong>{String.fromCharCode(65+i)})</strong> {option}</p>)}</div>}
@@ -115,6 +139,6 @@ function Review({workspace,job,initial,candidates,refresh}:{workspace:Workspace;
   {previewError&&<p role="alert" className="text-sm text-destructive">{previewError}</p>}
   <div className="flex items-center justify-between gap-2"><Button variant="outline" size="sm" disabled={page<=0} onClick={()=>setPage(p=>p-1)}>{t("subject_exam_previous")}</Button><span className="text-sm">{Math.min(page,pageCount-1)+1} / {pageCount}</span><label className="flex items-center gap-1 text-xs">{t("subject_import_page_size")}<select className="rounded border bg-background p-1" value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(0);}}>{[8,20,50,100].map(n=><option key={n} value={n}>{n}</option>)}</select></label><Button variant="outline" size="sm" disabled={page>=pageCount-1} onClick={()=>setPage(p=>p+1)}>{t("subject_exam_next")}</Button></div>
   {(save.error||publish.error)&&<p role="alert" className="text-sm text-destructive">{save.error?.message??publish.error?.message}</p>}
-  <div className="sticky bottom-2 flex flex-wrap items-center gap-3 rounded-lg border bg-background p-3 shadow"><Button disabled={busy||!selected||drafts.some(d=>d.selected&&!ready(d))} onClick={()=>{if(!confirm){setConfirm(true);return;}publish.mutate();}}>{t(confirm?"subject_import_confirm_publish":"subject_import_publish")} ({selected})</Button><p className="text-xs text-muted-foreground">{t("subject_import_no_auto")}</p></div>
+  <div className="sticky bottom-2 flex flex-wrap items-center gap-3 rounded-lg border bg-background p-3 shadow"><Button disabled={busy||!selected||drafts.some(d=>d.selected&&!ready(d))} onClick={()=>{if(!confirm){setConfirm(true);return;}publish.mutate();}}>{t(confirm?"subject_import_confirm_publish":"subject_import_publish")} ({selected})</Button><p className="text-xs text-muted-foreground">{t("subject_import_no_auto")}</p>{confirm&&selected<drafts.length&&<p role="status" className="text-sm font-medium">{t("subject_import_excluded_warning")} ({drafts.length-selected})</p>}</div>
  </div>;
 }
