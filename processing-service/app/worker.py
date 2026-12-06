@@ -13,8 +13,8 @@ import fitz
 import httpx
 import yt_dlp
 
-from .booklet import segment_native_booklet
-from .extractors import Extraction, _questions_from_text, detect_candidates, extract_document
+from .booklet import booklet_items, segment_native_booklet
+from .extractors import Extraction, detect_candidates, extract_document
 from .store import claim_next_job, update_job
 from .transcriber import transcribe
 
@@ -81,37 +81,6 @@ def _loop() -> None:
             )
 
 
-def _booklet_items(segments: list[dict]) -> list[dict]:
-    items = []
-    for segment in segments:
-        number = segment["number"]
-        parsed = _questions_from_text(segment["text"], segment["page"])
-        if len(parsed) == 1 and parsed[0]["payload"].get("source_question_number") == number:
-            item = parsed[0]
-        else:
-            item = {"item_type": "question", "page": segment["page"], "sheet": None, "confidence": .35,
-                    "payload": {"question_type": "short_answer", "prompt": segment["text"], "payload": {},
-                                "answer_key": {"correct": []}, "status": "draft",
-                                "import_warnings": ["Source layout requires manual reconstruction."]}}
-        payload = item["payload"]
-        payload["source_question_number"] = number
-        # A booklet can omit keys or use ambiguous numbering in its back matter.
-        # Never infer a key; the teacher can paste a verified numbered key.
-        payload["answer_key"] = {"correct": []}
-        item["crop"] = segment["crop"]
-        if segment["visual_required"]:
-            payload["visual_required"] = True
-            payload.setdefault("import_warnings", []).append("Visual source required: attach the complete question image and verify all choices.")
-            if not str(payload.get("prompt") or "").strip():
-                payload["prompt"] = f"Question {number} — see original source image"
-            if not (payload.get("payload") or {}).get("options"):
-                payload["question_type"] = "single_choice"
-                payload["payload"] = {"options": [{"id": letter.lower(), "text": letter} for letter in "ABCDE"]}
-                payload["import_warnings"].append("Suggested A–E labels only; confirm the actual number of image choices.")
-        items.append(item)
-    return items
-
-
 def _process_document_import(job: dict) -> None:
     request = job["request"]
     update_job(job["id"], progress=5)
@@ -146,7 +115,7 @@ def _process_document_import(job: dict) -> None:
             extraction_method=extraction.method,
         )
 
-        items = _booklet_items(segments) if segments else detect_candidates(extraction, profile=profile)
+        items = booklet_items(segments) if segments else detect_candidates(extraction, profile=profile)
         _apply_profile(items, profile)
 
         auto_threshold = float(profile.get("auto_approve_confidence", 0.95))
