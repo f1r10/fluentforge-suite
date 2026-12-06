@@ -368,6 +368,7 @@ async function gotoHydrated(page, path) {
     await catalogDetail.getByRole("button",{name:"Catalog contents",exact:true}).click();
     await catalogDetail.getByRole("button",{name:"History practice fixture",exact:true}).waitFor({timeout:20000});
     await catalogDetail.locator("select").first().selectOption("assigned");
+    await historyPage.waitForFunction(()=>{const field=document.querySelector('[data-testid="subject-catalog-detail"] select');return field?.value==="assigned"&&!field.disabled;});
     await catalogDetail.getByRole("button",{name:"Assignments",exact:true}).click();
     await catalogDetail.getByRole("button",{name:"Groups",exact:true}).click();
     await catalogDetail.getByRole("checkbox",{name:"History release group",exact:true}).check();
@@ -1824,6 +1825,7 @@ async function gotoHydrated(page, path) {
     if (activePage && !activePage.isClosed()) {
       try {
         console.error("Failure URL:", activePage.url());
+    console.error("Visible error:", await activePage.locator('[role="alert"]').allTextContents());
         await activePage.screenshot({
           path: screenshotPath,
           fullPage: true,
